@@ -1,0 +1,329 @@
+/* ============================================
+   Voice Transcriber — Design System
+   Clean, minimal, animated, no emoji
+   ============================================ */
+
+/* --- Reset & Base --- */
+*, *::before, *::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+:root {
+  --bg:        #0e0e12;
+  --surface:   #16161d;
+  --border:    #2a2a35;
+  --text:      #e4e4ec;
+  --text-dim:  #8888a0;
+  --accent:    #6c5ce7;
+  --accent-gl: rgba(108, 92, 231, .25);
+  --danger:    #e74c3c;
+  --danger-gl: rgba(231, 76, 60, .30);
+  --success:   #2ecc71;
+  --radius:    12px;
+  --font:      'Inter', 'Segoe UI', system-ui, sans-serif;
+  --transition: .3s cubic-bezier(.4, 0, .2, 1);
+}
+
+html {
+  font-size: 18px;
+}
+
+body {
+  font-family: var(--font);
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 2rem 1rem;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* --- App Shell --- */
+.app {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  animation: fadeSlideUp .6s ease-out both;
+}
+
+@keyframes fadeSlideUp {
+  from { opacity: 0; transform: translateY(24px); }
+  to   { opacity: 1; transform: translateY(0);    }
+}
+
+/* --- Header --- */
+.header {
+  text-align: center;
+}
+
+.header__title {
+  font-size: 1.8rem;
+  font-weight: 700;
+  letter-spacing: -.03em;
+  color: var(--text);
+}
+
+.header__subtitle {
+  margin-top: .35rem;
+  font-size: .85rem;
+  color: var(--text-dim);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+/* --- Record Button --- */
+.control {
+  display: flex;
+  justify-content: center;
+}
+
+.control__btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: 1rem 2.4rem;
+  font-size: 1rem;
+  font-weight: 600;
+  font-family: var(--font);
+  color: #fff;
+  background: var(--accent);
+  border: none;
+  border-radius: 60px;
+  cursor: pointer;
+  transition: background var(--transition), box-shadow var(--transition), transform .15s ease;
+  outline: none;
+  box-shadow: 0 0 0 0 var(--accent-gl);
+}
+
+.control__btn:hover {
+  background: #5b4bd5;
+  box-shadow: 0 0 24px 4px var(--accent-gl);
+}
+
+.control__btn:focus-visible {
+  box-shadow: 0 0 0 3px var(--accent), 0 0 24px 4px var(--accent-gl);
+}
+
+.control__btn:active {
+  transform: scale(.96);
+}
+
+/* Recording state */
+.control__btn.is-recording {
+  background: var(--danger);
+  box-shadow: 0 0 24px 4px var(--danger-gl);
+}
+
+.control__btn.is-recording:hover {
+  background: #d44535;
+}
+
+/* Indicator dot */
+.control__indicator {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: rgba(255,255,255,.5);
+  transition: background var(--transition);
+}
+
+.control__btn.is-recording .control__indicator {
+  background: #fff;
+  animation: pulse 1s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1);   }
+  50%      { opacity: .4; transform: scale(1.4); }
+}
+
+/* --- Status Section --- */
+.status {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.2rem 1.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity var(--transition), transform var(--transition);
+}
+
+.status.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.status__row {
+  display: flex;
+  justify-content: space-between;
+  font-size: .85rem;
+}
+
+.status__label {
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+
+.status__value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.status__progress {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.status__bar {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  border-radius: 4px;
+  transition: width .4s ease;
+}
+
+/* --- Transcript --- */
+.transcript {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.4rem;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+}
+
+.transcript__heading {
+  font-size: .75rem;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--text-dim);
+  margin-bottom: 1rem;
+}
+
+.transcript__body {
+  flex: 1;
+  overflow-y: auto;
+  max-height: 50vh;
+  line-height: 1.7;
+  font-size: 1rem;
+  scroll-behavior: smooth;
+}
+
+.transcript__placeholder {
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+/* Individual transcribed phrase */
+.transcript__phrase {
+  display: inline;
+  opacity: 0;
+  animation: phraseIn .5s ease forwards;
+}
+
+@keyframes phraseIn {
+  from { opacity: 0; filter: blur(4px); }
+  to   { opacity: 1; filter: blur(0);   }
+}
+
+/* Newest phrase highlight */
+.transcript__phrase.is-new {
+  color: var(--accent);
+  transition: color 1.5s ease;
+}
+
+/* --- Error Overlay --- */
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.7);
+  backdrop-filter: blur(6px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 100;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition);
+}
+
+.overlay.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.overlay__box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 2rem;
+  max-width: 400px;
+  width: 90%;
+  text-align: center;
+  transform: scale(.92);
+  transition: transform var(--transition);
+}
+
+.overlay.is-visible .overlay__box {
+  transform: scale(1);
+}
+
+.overlay__text {
+  font-size: 1rem;
+  margin-bottom: 1.4rem;
+  line-height: 1.6;
+}
+
+.overlay__close {
+  padding: .6rem 2rem;
+  font-family: var(--font);
+  font-size: .9rem;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: none;
+  border-radius: 60px;
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.overlay__close:hover {
+  background: #5b4bd5;
+}
+
+.overlay__close:focus-visible {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+
+/* --- Scrollbar --- */
+.transcript__body::-webkit-scrollbar {
+  width: 4px;
+}
+.transcript__body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.transcript__body::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
+/* --- Responsive --- */
+@media (max-width: 480px) {
+  html { font-size: 16px; }
+  .app { gap: 1.4rem; }
+  .control__btn { padding: .85rem 1.8rem; }
+}

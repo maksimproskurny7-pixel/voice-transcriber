@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Voice Transcriber</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+
+    <!-- Header -->
+    <header class="header">
+      <h1 class="header__title">Voice Transcriber</h1>
+      <p class="header__subtitle">Real-time speech recognition</p>
+    </header>
+
+    <!-- Main Control -->
+    <section class="control">
+      <button
+        id="recordBtn"
+        class="control__btn"
+        aria-label="Start or stop recording"
+        tabindex="0"
+      >
+        <span class="control__indicator" id="indicator"></span>
+        <span class="control__label" id="btnLabel">Start</span>
+      </button>
+    </section>
+
+    <!-- Status Bar -->
+    <section class="status" id="statusSection" aria-live="polite">
+      <div class="status__row">
+        <span class="status__label">Queue</span>
+        <span class="status__value" id="queueCount">0</span>
+      </div>
+      <div class="status__row">
+        <span class="status__label">Sent</span>
+        <span class="status__value" id="sentCount">0</span>
+      </div>
+      <div class="status__progress">
+        <div class="status__bar" id="progressBar"></div>
+      </div>
+    </section>
+
+    <!-- Transcript Output -->
+    <section class="transcript" id="transcriptSection">
+      <h2 class="transcript__heading">Transcript</h2>
+      <div class="transcript__body" id="transcriptBody" role="log" aria-live="polite">
+        <p class="transcript__placeholder" id="placeholder">
+          Press "Start" and begin speaking
+        </p>
+      </div>
+    </section>
+
+    <!-- Error Overlay -->
+    <div class="overlay" id="errorOverlay" role="alert" aria-hidden="true">
+      <div class="overlay__box">
+        <p class="overlay__text" id="errorText"></p>
+        <button class="overlay__close" id="errorClose" tabindex="0">Close</button>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
