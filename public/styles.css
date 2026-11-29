@@ -372,6 +372,41 @@ body {
   transition: color 2s ease;
 }
 
+/* Interim (live) text — appears while user speaks */
+.transcript__interim {
+  opacity: .6;
+}
+
+.transcript__text--interim {
+  font-style: italic;
+  color: var(--text-dim);
+  position: relative;
+}
+
+.transcript__text--interim::after {
+  content: '|';
+  margin-left: 2px;
+  animation: blink .7s step-end infinite;
+  color: var(--accent);
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0; }
+}
+
+/* Browser compatibility badge */
+.browser-badge {
+  font-size: .72rem;
+  color: var(--accent);
+  background: var(--accent-gl);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: .3rem .7rem;
+  text-align: center;
+  opacity: .8;
+}
+
 /* --- Footer --- */
 .footer {
   display: flex;

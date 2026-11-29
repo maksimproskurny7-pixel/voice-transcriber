@@ -1,17 +1,26 @@
 /* ============================================
-   Voice Transcriber v2 — Full Application
-   Web Speech API + MediaRecorder + Waveform
+   Voice Transcriber v3 — Cross-Browser Fix
+   Chrome, Firefox, Edge, Safari, Opera
+   Interim results for real-time display
    ============================================ */
 
 (() => {
   'use strict';
 
+  // ---- Browser detection ----
+  const HAS_SPEECH_API = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const IS_FIREFOX     = navigator.userAgent.toLowerCase().includes('firefox');
+  const IS_SAFARI      = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+
+  console.log(`[VT] Browser: HAS_SPEECH_API=${HAS_SPEECH_API}, Firefox=${IS_FIREFOX}, Safari=${IS_SAFARI}`);
+
   // ---- Configuration ----
   const CONFIG = {
-    chunkDurationMs: 5000,
+    // For browsers WITH Speech API: also send audio chunks to backend for storage
+    chunkDurationMs: IS_FIREFOX ? 1500 : 5000,
     backendUrl:      '/api/audio-chunk',
     maxRetries:      3,
-    retryDelayMs:    1500,
+    retryDelayMs:    1000,
   };
 
   // ---- DOM ----
@@ -29,7 +38,6 @@
     sentCount:      $('sentCount'),
     progressBar:    $('progressBar'),
     transcriptBody: $('transcriptBody'),
-    placeholder:    $('placeholder'),
     errorOverlay:   $('errorOverlay'),
     errorText:      $('errorText'),
     errorClose:     $('errorClose'),
@@ -37,6 +45,8 @@
     downloadBtn:    $('downloadBtn'),
     clearBtn:       $('clearBtn'),
     toast:          $('toast'),
+    interimEl:      null, // created dynamically
+    browserBadge:   $('browserBadge'),
   };
 
   // ---- State ----
@@ -51,24 +61,35 @@
   let analyser      = null;
   let animFrameId   = null;
   let audioCtx      = null;
+  let placeholderEl = null;
 
   const chunkQueue  = [];
-  const transcript  = []; // { time, text }
+  const transcript  = [];
 
   // ---- Theme ----
   function initTheme() {
     const saved = localStorage.getItem('vt-theme') || 'dark';
     document.documentElement.setAttribute('data-theme', saved);
   }
-
   function toggleTheme() {
-    const current = document.documentElement.getAttribute('data-theme');
-    const next = current === 'dark' ? 'light' : 'dark';
+    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', next);
     localStorage.setItem('vt-theme', next);
   }
-
   initTheme();
+
+  // ---- Browser badge ----
+  function showBrowserInfo() {
+    if (!dom.browserBadge) return;
+    if (IS_FIREFOX) {
+      dom.browserBadge.textContent = 'Firefox: text appears every ~1.5s via server';
+      dom.browserBadge.style.display = 'block';
+    } else if (HAS_SPEECH_API) {
+      dom.browserBadge.textContent = 'Real-time recognition active';
+      dom.browserBadge.style.display = 'block';
+    }
+  }
+  showBrowserInfo();
 
   // ---- Toast ----
   let toastTimer = null;
@@ -76,7 +97,7 @@
     dom.toast.textContent = msg;
     dom.toast.classList.add('is-visible');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => dom.toast.classList.remove('is-visible'), 2000);
+    toastTimer = setTimeout(() => dom.toast.classList.remove('is-visible'), 2200);
   }
 
   // ---- Error Overlay ----
@@ -94,30 +115,37 @@
   function startTimer() {
     startTime = Date.now();
     dom.timer.classList.add('is-visible');
-    timerInterval = setInterval(updateTimer, 500);
+    timerInterval = setInterval(() => {
+      const e = Math.floor((Date.now() - startTime) / 1000);
+      dom.timer.textContent =
+        String(Math.floor(e / 60)).padStart(2,'0') + ':' +
+        String(e % 60).padStart(2,'0');
+    }, 500);
   }
   function stopTimer() {
     clearInterval(timerInterval);
     dom.timer.classList.remove('is-visible');
     dom.timer.textContent = '00:00';
   }
-  function updateTimer() {
-    const elapsed = Math.floor((Date.now() - startTime) / 1000);
-    const m = String(Math.floor(elapsed / 60)).padStart(2, '0');
-    const s = String(elapsed % 60).padStart(2, '0');
-    dom.timer.textContent = `${m}:${s}`;
+  function getTimestamp() {
+    if (!startTime) return '00:00';
+    const e = Math.floor((Date.now() - startTime) / 1000);
+    return String(Math.floor(e/60)).padStart(2,'0') + ':' + String(e%60).padStart(2,'0');
   }
 
   // ---- Waveform Visualizer ----
   function initVisualizer(mediaStream) {
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const source = audioCtx.createMediaStreamSource(mediaStream);
-    analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 256;
-    source.connect(analyser);
-
-    dom.visualizer.classList.add('is-visible');
-    drawWaveform();
+    try {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioCtx.createMediaStreamSource(mediaStream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      dom.visualizer.classList.add('is-visible');
+      drawWaveform();
+    } catch(e) {
+      console.warn('[VT] Visualizer not available:', e);
+    }
   }
 
   function drawWaveform() {
@@ -125,11 +153,9 @@
     const canvas = dom.canvas;
     const ctx = canvas.getContext('2d');
     const dpr = window.devicePixelRatio || 1;
-
-    canvas.width = canvas.offsetWidth * dpr;
+    canvas.width  = canvas.offsetWidth  * dpr;
     canvas.height = canvas.offsetHeight * dpr;
     ctx.scale(dpr, dpr);
-
     const W = canvas.offsetWidth;
     const H = canvas.offsetHeight;
     const bufLen = analyser.frequencyBinCount;
@@ -138,28 +164,22 @@
     function draw() {
       animFrameId = requestAnimationFrame(draw);
       analyser.getByteFrequencyData(data);
-
       const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
       ctx.fillStyle = isDark ? '#16161d' : '#ffffff';
       ctx.fillRect(0, 0, W, H);
-
       const barW = (W / bufLen) * 2.5;
       let x = 0;
-
       for (let i = 0; i < bufLen; i++) {
         const v = data[i] / 255;
         const barH = v * H * 0.9;
-
-        const hue = 258;
-        const sat = 60 + v * 40;
-        const light = 40 + v * 30;
-        ctx.fillStyle = `hsl(${hue}, ${sat}%, ${light}%)`;
-
-        const y = (H - barH) / 2;
+        ctx.fillStyle = `hsl(258, ${60 + v*40}%, ${40 + v*30}%)`;
         ctx.beginPath();
-        ctx.roundRect(x, y, barW - 1, barH, 2);
+        if (ctx.roundRect) {
+          ctx.roundRect(x, (H - barH) / 2, Math.max(barW - 1, 1), barH, 2);
+        } else {
+          ctx.rect(x, (H - barH) / 2, Math.max(barW - 1, 1), barH);
+        }
         ctx.fill();
-
         x += barW;
       }
     }
@@ -178,26 +198,60 @@
     dom.queueCount.textContent = chunkQueue.length;
     dom.sentCount.textContent  = sentTotal;
     const total = sentTotal + chunkQueue.length;
-    const pct = total === 0 ? 0 : Math.round((sentTotal / total) * 100);
-    dom.progressBar.style.width = pct + '%';
+    dom.progressBar.style.width = (total === 0 ? 0 : Math.round((sentTotal / total) * 100)) + '%';
   }
 
-  // ---- Transcript Rendering ----
-  function getTimestamp() {
-    if (!startTime) return '00:00';
-    const elapsed = Math.floor((Date.now() - startTime) / 1000);
-    const m = String(Math.floor(elapsed / 60)).padStart(2, '0');
-    const s = String(elapsed % 60).padStart(2, '0');
-    return `${m}:${s}`;
+  // ---- Transcript: remove placeholder once ----
+  function ensureNoPlaceholder() {
+    if (placeholderEl) { placeholderEl.remove(); placeholderEl = null; }
+    const p = dom.transcriptBody.querySelector('.transcript__placeholder');
+    if (p) p.remove();
   }
 
-  function appendTranscript(text, source) {
+  // Interim (live typing) element — shown while user is speaking
+  function getOrCreateInterim() {
+    if (!dom.interimEl) {
+      ensureNoPlaceholder();
+      const seg = document.createElement('div');
+      seg.className = 'transcript__segment transcript__interim';
+      const timeEl = document.createElement('span');
+      timeEl.className = 'transcript__time';
+      timeEl.id = 'interimTime';
+      const textEl = document.createElement('span');
+      textEl.className = 'transcript__text transcript__text--interim';
+      textEl.id = 'interimText';
+      seg.appendChild(timeEl);
+      seg.appendChild(textEl);
+      dom.transcriptBody.appendChild(seg);
+      dom.interimEl = seg;
+    }
+    return dom.interimEl;
+  }
+
+  function updateInterim(text) {
+    if (!text) {
+      if (dom.interimEl) { dom.interimEl.remove(); dom.interimEl = null; }
+      return;
+    }
+    const seg = getOrCreateInterim();
+    seg.querySelector('#interimTime').textContent = getTimestamp();
+    seg.querySelector('#interimText').textContent = text;
+    dom.transcriptBody.scrollTop = dom.transcriptBody.scrollHeight;
+  }
+
+  function commitInterim(text) {
+    // Remove interim element
+    if (dom.interimEl) { dom.interimEl.remove(); dom.interimEl = null; }
     if (!text || !text.trim()) return;
+    appendTranscript(text.trim());
+  }
 
-    if (dom.placeholder) dom.placeholder.remove();
+  function appendTranscript(text) {
+    if (!text || !text.trim()) return;
+    ensureNoPlaceholder();
 
     const time = getTimestamp();
-    transcript.push({ time, text: text.trim(), source });
+    transcript.push({ time, text });
 
     const seg = document.createElement('div');
     seg.className = 'transcript__segment';
@@ -208,70 +262,113 @@
 
     const textEl = document.createElement('span');
     textEl.className = 'transcript__text is-new';
-    textEl.textContent = text.trim();
+    textEl.textContent = text;
 
     seg.appendChild(timeEl);
     seg.appendChild(textEl);
+
+    // Insert before interim if exists
     dom.transcriptBody.appendChild(seg);
     dom.transcriptBody.scrollTop = dom.transcriptBody.scrollHeight;
 
-    setTimeout(() => {
-      textEl.classList.remove('is-new');
-      textEl.style.color = '';
-    }, 2500);
+    setTimeout(() => { textEl.classList.remove('is-new'); textEl.style.color = ''; }, 2500);
   }
 
-  // ---- Web Speech API (real-time recognition) ----
+  // ---- Web Speech API (Chrome, Edge, Safari) ----
   function startSpeechRecognition() {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) return; // fallback: rely on backend only
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      console.log('[VT] Speech API not available, using backend chunks only');
+      return;
+    }
 
-    recognition = new SpeechRecognition();
-    recognition.continuous = true;
-    recognition.interimResults = false;
+    recognition = new SR();
+    recognition.continuous      = true;
+    recognition.interimResults  = true;   // KEY: show text while speaking
+    recognition.maxAlternatives = 1;
     recognition.lang = dom.langSelect.value;
 
     recognition.onresult = (e) => {
+      let interim = '';
+      let finalText = '';
+
       for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
         if (e.results[i].isFinal) {
-          const text = e.results[i][0].transcript;
-          appendTranscript(text, 'speech-api');
+          finalText += t;
+        } else {
+          interim += t;
         }
+      }
+
+      // Show interim text immediately (live display)
+      if (interim) {
+        updateInterim(interim);
+      }
+
+      // Commit final text
+      if (finalText) {
+        commitInterim(finalText);
       }
     };
 
     recognition.onerror = (e) => {
-      if (e.error !== 'aborted' && e.error !== 'no-speech') {
-        console.warn('Speech recognition error:', e.error);
+      if (e.error === 'no-speech') return; // normal, ignore
+      if (e.error === 'aborted')   return; // we stopped it
+      console.warn('[VT] Speech recognition error:', e.error);
+      // Try to restart on network errors
+      if (e.error === 'network' && isRecording) {
+        setTimeout(() => {
+          if (isRecording) restartRecognition();
+        }, 1000);
       }
     };
 
     recognition.onend = () => {
-      // Auto-restart if still recording
-      if (isRecording && recognition) {
-        try { recognition.start(); } catch(e) { /* already started */ }
+      // Always restart while recording (browser stops it after silence)
+      if (isRecording) {
+        setTimeout(() => {
+          if (isRecording && recognition) restartRecognition();
+        }, 100);
       }
     };
 
-    try { recognition.start(); } catch(e) { /* ok */ }
+    try {
+      recognition.start();
+      console.log('[VT] Speech recognition started, lang:', recognition.lang);
+    } catch(e) {
+      console.warn('[VT] Could not start recognition:', e);
+    }
+  }
+
+  function restartRecognition() {
+    if (!recognition) return;
+    recognition.onend = null;
+    try { recognition.abort(); } catch(e) {}
+    // Brief delay then recreate
+    setTimeout(() => {
+      if (isRecording) startSpeechRecognition();
+    }, 200);
   }
 
   function stopSpeechRecognition() {
     if (recognition) {
       recognition.onend = null;
-      try { recognition.abort(); } catch(e) { /* ok */ }
+      recognition.onresult = null;
+      try { recognition.abort(); } catch(e) {}
       recognition = null;
     }
+    updateInterim(''); // clear any pending interim
   }
 
-  // ---- Chunk Upload Manager ----
+  // ---- Chunk Upload (backend) — primary for Firefox, secondary for others ----
   async function uploadChunk(entry) {
     const formData = new FormData();
     formData.append('audio', entry.blob, `chunk-${entry.id}.webm`);
     formData.append('id', String(entry.id));
-    const response = await fetch(CONFIG.backendUrl, { method: 'POST', body: formData });
-    if (!response.ok) throw new Error(`Server: ${response.status}`);
-    return response.json();
+    const r = await fetch(CONFIG.backendUrl, { method: 'POST', body: formData });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
   }
 
   async function processQueue() {
@@ -282,14 +379,15 @@
         chunkQueue.shift();
         sentTotal++;
         updateStatus();
-        // Backend transcription is secondary (shown only if Speech API unavailable)
-        if (result && result.transcription && !window.SpeechRecognition && !window.webkitSpeechRecognition) {
-          appendTranscript(result.transcription, 'backend');
+
+        // For Firefox (no Speech API): show backend transcription
+        if (!HAS_SPEECH_API && result && result.transcription) {
+          appendTranscript(result.transcription);
         }
       } catch (err) {
         entry.retries++;
         if (entry.retries >= CONFIG.maxRetries) {
-          console.warn(`Chunk ${entry.id} failed`, err);
+          console.warn(`[VT] Chunk ${entry.id} failed permanently`);
           chunkQueue.shift();
           updateStatus();
         } else {
@@ -300,7 +398,6 @@
   }
 
   let isProcessing = false;
-
   function enqueueChunk(blob) {
     chunkQueue.push({ id: ++chunkIdSeq, blob, retries: 0 });
     updateStatus();
@@ -314,22 +411,37 @@
   async function startRecording() {
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, sampleRate: 48000 },
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          sampleRate:       48000,
+        },
       });
     } catch (err) {
-      showError(err.name === 'NotAllowedError'
-        ? 'Microphone access denied. Allow microphone in browser settings.'
-        : 'Could not access microphone: ' + err.message);
+      showError(
+        err.name === 'NotAllowedError'
+          ? 'Microphone access denied. Allow microphone in your browser settings and reload the page.'
+          : 'Could not access microphone: ' + err.message
+      );
       return;
     }
 
-    // Determine MIME type
-    let mimeType = 'audio/webm;codecs=opus';
-    if (!MediaRecorder.isTypeSupported(mimeType)) {
-      mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
-    }
+    // Best available MIME type
+    const mimeTypes = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/ogg;codecs=opus',
+      'audio/ogg',
+      'audio/mp4',
+      '',
+    ];
+    const mimeType = mimeTypes.find(m => !m || MediaRecorder.isTypeSupported(m)) || '';
 
-    mediaRecorder = new MediaRecorder(stream, { mimeType: mimeType || undefined });
+    try {
+      mediaRecorder = new MediaRecorder(stream, { mimeType: mimeType || undefined });
+    } catch(e) {
+      mediaRecorder = new MediaRecorder(stream);
+    }
 
     mediaRecorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) enqueueChunk(e.data);
@@ -342,7 +454,6 @@
 
     mediaRecorder.start(CONFIG.chunkDurationMs);
 
-    // Start all systems
     isRecording = true;
     dom.recordBtn.classList.add('is-recording');
     dom.btnLabel.textContent = 'Stop';
@@ -351,45 +462,50 @@
     startTimer();
     initVisualizer(stream);
     startSpeechRecognition();
+
+    console.log(`[VT] Recording started. MIME=${mimeType || 'default'}, chunkMs=${CONFIG.chunkDurationMs}`);
   }
 
   function stopRecording() {
+    stopSpeechRecognition();
+
     if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
     if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
     mediaRecorder = null;
-    isRecording = false;
+    isRecording   = false;
 
     dom.recordBtn.classList.remove('is-recording');
     dom.btnLabel.textContent = 'Start';
 
     stopTimer();
     stopVisualizer();
-    stopSpeechRecognition();
+
+    console.log('[VT] Recording stopped.');
   }
 
   function toggleRecording() {
     isRecording ? stopRecording() : startRecording();
   }
 
-  // ---- Transcript Actions ----
-  function getTranscriptText() {
+  // ---- Transcript actions ----
+  function getFullText() {
     return transcript.map(t => `[${t.time}] ${t.text}`).join('\n');
   }
 
   function copyTranscript() {
-    const text = getTranscriptText();
+    const text = getFullText();
     if (!text) { showToast('Nothing to copy'); return; }
-    navigator.clipboard.writeText(text).then(() => showToast('Copied'));
+    navigator.clipboard
+      ? navigator.clipboard.writeText(text).then(() => showToast('Copied'))
+      : (document.execCommand('copy'), showToast('Copied'));
   }
 
   function downloadTranscript() {
-    const text = getTranscriptText();
+    const text = getFullText();
     if (!text) { showToast('Nothing to download'); return; }
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `transcript-${new Date().toISOString().slice(0,16)}.txt`;
+    const url  = URL.createObjectURL(blob);
+    const a    = Object.assign(document.createElement('a'), { href: url, download: `transcript-${new Date().toISOString().slice(0,16)}.txt` });
     a.click();
     URL.revokeObjectURL(url);
     showToast('Downloaded');
@@ -397,48 +513,42 @@
 
   function clearTranscript() {
     transcript.length = 0;
-    dom.transcriptBody.innerHTML = '<p class="transcript__placeholder" id="placeholder">Press "Start" and begin speaking</p>';
+    dom.interimEl = null;
+    dom.transcriptBody.innerHTML = '<p class="transcript__placeholder">Press "Start" and begin speaking</p>';
+    placeholderEl = dom.transcriptBody.querySelector('.transcript__placeholder');
     showToast('Cleared');
   }
 
-  // ---- Event Bindings ----
-  dom.recordBtn.addEventListener('click', toggleRecording);
-  dom.themeToggle.addEventListener('click', toggleTheme);
-  dom.errorClose.addEventListener('click', hideError);
-  dom.copyBtn.addEventListener('click', copyTranscript);
-  dom.downloadBtn.addEventListener('click', downloadTranscript);
-  dom.clearBtn.addEventListener('click', clearTranscript);
+  // ---- Events ----
+  dom.recordBtn.addEventListener('click',    toggleRecording);
+  dom.themeToggle.addEventListener('click',  toggleTheme);
+  dom.errorClose.addEventListener('click',   hideError);
+  dom.copyBtn.addEventListener('click',      copyTranscript);
+  dom.downloadBtn.addEventListener('click',  downloadTranscript);
+  dom.clearBtn.addEventListener('click',     clearTranscript);
 
-  // Language change while recording
-  dom.langSelect.addEventListener('change', () => {
-    if (isRecording && recognition) {
-      stopSpeechRecognition();
-      startSpeechRecognition();
-    }
+  dom.recordBtn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleRecording(); }
   });
 
-  // Keyboard shortcuts
+  dom.langSelect.addEventListener('change', () => {
+    if (isRecording) { stopSpeechRecognition(); startSpeechRecognition(); }
+  });
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') hideError();
-    // Space (not in input) = toggle recording
-    if (e.code === 'Space' && e.target === document.body) {
-      e.preventDefault();
-      toggleRecording();
+    if (e.code === 'Space' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SELECT') {
+      e.preventDefault(); toggleRecording();
     }
-    // Ctrl+C when not selecting = copy transcript
-    if (e.ctrlKey && e.key === 'c' && window.getSelection().toString() === '') {
-      copyTranscript();
-    }
-    // Ctrl+S = download
-    if (e.ctrlKey && e.key === 's') {
-      e.preventDefault();
-      downloadTranscript();
-    }
+    if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); downloadTranscript(); }
   });
 
-  // Service Worker registration (PWA)
+  // Service Worker
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
+
+  // Store placeholder ref
+  placeholderEl = dom.transcriptBody.querySelector('.transcript__placeholder');
 
 })();
