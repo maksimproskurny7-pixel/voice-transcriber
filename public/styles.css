@@ -216,6 +216,18 @@ body {
 
 .control__timer.is-visible { opacity: 1; }
 
+.control__status {
+  font-size: .75rem;
+  color: var(--accent);
+  min-height: 1.1rem;
+  letter-spacing: .02em;
+  transition: opacity .3s;
+}
+
+/* Browser badge variants */
+.browser-badge--ok   { border-color: var(--success); color: var(--success); background: rgba(46,204,113,.1); }
+.browser-badge--warn { border-color: #f39c12; color: #f39c12; background: rgba(243,156,18,.1); }
+
 /* --- Status --- */
 .status {
   background: var(--surface);

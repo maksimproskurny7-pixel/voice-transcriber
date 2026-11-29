@@ -1,95 +1,90 @@
 /* ============================================
-   Voice Transcriber v3 — Cross-Browser Fix
-   Chrome, Firefox, Edge, Safari, Opera
-   Interim results for real-time display
+   Voice Transcriber v4 — Robust Cross-Browser
+   Simple, reliable speech recognition
    ============================================ */
 
 (() => {
   'use strict';
 
-  // ---- Browser detection ----
-  const HAS_SPEECH_API = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
-  const IS_FIREFOX     = navigator.userAgent.toLowerCase().includes('firefox');
-  const IS_SAFARI      = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
-
-  console.log(`[VT] Browser: HAS_SPEECH_API=${HAS_SPEECH_API}, Firefox=${IS_FIREFOX}, Safari=${IS_SAFARI}`);
-
-  // ---- Configuration ----
-  const CONFIG = {
-    // For browsers WITH Speech API: also send audio chunks to backend for storage
-    chunkDurationMs: IS_FIREFOX ? 1500 : 5000,
-    backendUrl:      '/api/audio-chunk',
-    maxRetries:      3,
-    retryDelayMs:    1000,
-  };
+  // ---- Browser capabilities ----
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const HAS_SPEECH_API    = !!SpeechRecognition;
 
   // ---- DOM ----
-  const $ = (id) => document.getElementById(id);
   const dom = {
-    recordBtn:      $('recordBtn'),
-    btnLabel:       $('btnLabel'),
-    timer:          $('timer'),
-    langSelect:     $('langSelect'),
-    themeToggle:    $('themeToggle'),
-    visualizer:     $('visualizerSection'),
-    canvas:         $('waveformCanvas'),
-    statusSection:  $('statusSection'),
-    queueCount:     $('queueCount'),
-    sentCount:      $('sentCount'),
-    progressBar:    $('progressBar'),
-    transcriptBody: $('transcriptBody'),
-    errorOverlay:   $('errorOverlay'),
-    errorText:      $('errorText'),
-    errorClose:     $('errorClose'),
-    copyBtn:        $('copyBtn'),
-    downloadBtn:    $('downloadBtn'),
-    clearBtn:       $('clearBtn'),
-    toast:          $('toast'),
-    interimEl:      null, // created dynamically
-    browserBadge:   $('browserBadge'),
+    recordBtn:      document.getElementById('recordBtn'),
+    btnLabel:       document.getElementById('btnLabel'),
+    timer:          document.getElementById('timer'),
+    langSelect:     document.getElementById('langSelect'),
+    themeToggle:    document.getElementById('themeToggle'),
+    visualizer:     document.getElementById('visualizerSection'),
+    canvas:         document.getElementById('waveformCanvas'),
+    statusSection:  document.getElementById('statusSection'),
+    queueCount:     document.getElementById('queueCount'),
+    sentCount:      document.getElementById('sentCount'),
+    progressBar:    document.getElementById('progressBar'),
+    transcriptBody: document.getElementById('transcriptBody'),
+    errorOverlay:   document.getElementById('errorOverlay'),
+    errorText:      document.getElementById('errorText'),
+    errorClose:     document.getElementById('errorClose'),
+    copyBtn:        document.getElementById('copyBtn'),
+    downloadBtn:    document.getElementById('downloadBtn'),
+    clearBtn:       document.getElementById('clearBtn'),
+    toast:          document.getElementById('toast'),
+    browserBadge:   document.getElementById('browserBadge'),
+    statusText:     document.getElementById('statusText'),
   };
 
   // ---- State ----
-  let mediaRecorder = null;
-  let stream        = null;
-  let recognition   = null;
-  let isRecording   = false;
-  let chunkIdSeq    = 0;
-  let sentTotal     = 0;
-  let timerInterval = null;
-  let startTime     = 0;
-  let analyser      = null;
-  let animFrameId   = null;
-  let audioCtx      = null;
-  let placeholderEl = null;
+  let mediaStream    = null;
+  let mediaRecorder  = null;
+  let recognition    = null;
+  let isRecording    = false;
+  let chunkIdSeq     = 0;
+  let sentTotal      = 0;
+  let startTime      = 0;
+  let timerInterval  = null;
+  let analyser       = null;
+  let animFrameId    = null;
+  let audioCtx       = null;
+  let interimEl      = null;    // live interim segment
+  const transcript   = [];
+  const chunkQueue   = [];
 
-  const chunkQueue  = [];
-  const transcript  = [];
+  // ---- Init ----
+  initTheme();
+  setBrowserBadge();
 
   // ---- Theme ----
   function initTheme() {
-    const saved = localStorage.getItem('vt-theme') || 'dark';
-    document.documentElement.setAttribute('data-theme', saved);
+    document.documentElement.setAttribute(
+      'data-theme',
+      localStorage.getItem('vt-theme') || 'dark'
+    );
   }
   function toggleTheme() {
-    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('vt-theme', next);
+    const t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', t);
+    localStorage.setItem('vt-theme', t);
   }
-  initTheme();
 
   // ---- Browser badge ----
-  function showBrowserInfo() {
+  function setBrowserBadge() {
     if (!dom.browserBadge) return;
-    if (IS_FIREFOX) {
-      dom.browserBadge.textContent = 'Firefox: text appears every ~1.5s via server';
-      dom.browserBadge.style.display = 'block';
-    } else if (HAS_SPEECH_API) {
-      dom.browserBadge.textContent = 'Real-time recognition active';
-      dom.browserBadge.style.display = 'block';
+    if (HAS_SPEECH_API) {
+      dom.browserBadge.textContent = 'Speech recognition: supported in this browser';
+      dom.browserBadge.className   = 'browser-badge browser-badge--ok';
+    } else {
+      dom.browserBadge.textContent = 'Speech recognition: not supported — text via server every 1.5s';
+      dom.browserBadge.className   = 'browser-badge browser-badge--warn';
     }
+    dom.browserBadge.style.display = 'block';
   }
-  showBrowserInfo();
+
+  // ---- Status text (live feedback) ----
+  function setStatus(msg) {
+    if (dom.statusText) dom.statusText.textContent = msg;
+  }
 
   // ---- Toast ----
   let toastTimer = null;
@@ -116,10 +111,10 @@
     startTime = Date.now();
     dom.timer.classList.add('is-visible');
     timerInterval = setInterval(() => {
-      const e = Math.floor((Date.now() - startTime) / 1000);
+      const s = Math.floor((Date.now() - startTime) / 1000);
       dom.timer.textContent =
-        String(Math.floor(e / 60)).padStart(2,'0') + ':' +
-        String(e % 60).padStart(2,'0');
+        String(Math.floor(s / 60)).padStart(2, '0') + ':' +
+        String(s % 60).padStart(2, '0');
     }, 500);
   }
   function stopTimer() {
@@ -127,65 +122,42 @@
     dom.timer.classList.remove('is-visible');
     dom.timer.textContent = '00:00';
   }
-  function getTimestamp() {
-    if (!startTime) return '00:00';
-    const e = Math.floor((Date.now() - startTime) / 1000);
-    return String(Math.floor(e/60)).padStart(2,'0') + ':' + String(e%60).padStart(2,'0');
+  function timestamp() {
+    if (!startTime) return '0:00';
+    const s = Math.floor((Date.now() - startTime) / 1000);
+    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
   }
 
-  // ---- Waveform Visualizer ----
-  function initVisualizer(mediaStream) {
+  // ---- Waveform ----
+  function startVisualizer(stream) {
     try {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const source = audioCtx.createMediaStreamSource(mediaStream);
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
-      source.connect(analyser);
+      audioCtx.createMediaStreamSource(stream).connect(analyser);
       dom.visualizer.classList.add('is-visible');
-      drawWaveform();
-    } catch(e) {
-      console.warn('[VT] Visualizer not available:', e);
-    }
+      (function draw() {
+        animFrameId = requestAnimationFrame(draw);
+        const W = dom.canvas.offsetWidth, H = dom.canvas.offsetHeight;
+        const dpr = window.devicePixelRatio || 1;
+        dom.canvas.width  = W * dpr;
+        dom.canvas.height = H * dpr;
+        const ctx = dom.canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+        const data  = new Uint8Array(analyser.frequencyBinCount);
+        analyser.getByteFrequencyData(data);
+        const dark  = document.documentElement.getAttribute('data-theme') !== 'light';
+        ctx.fillStyle = dark ? '#16161d' : '#fff';
+        ctx.fillRect(0, 0, W, H);
+        const bw = (W / data.length) * 2.5;
+        data.forEach((v, i) => {
+          const h = (v / 255) * H * 0.9;
+          ctx.fillStyle = `hsl(258,${60 + (v/255)*40}%,${40 + (v/255)*30}%)`;
+          ctx.fillRect(i * bw, (H - h) / 2, Math.max(bw - 1, 1), h);
+        });
+      })();
+    } catch (e) { console.warn('[VT] visualizer error', e); }
   }
-
-  function drawWaveform() {
-    if (!analyser) return;
-    const canvas = dom.canvas;
-    const ctx = canvas.getContext('2d');
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width  = canvas.offsetWidth  * dpr;
-    canvas.height = canvas.offsetHeight * dpr;
-    ctx.scale(dpr, dpr);
-    const W = canvas.offsetWidth;
-    const H = canvas.offsetHeight;
-    const bufLen = analyser.frequencyBinCount;
-    const data = new Uint8Array(bufLen);
-
-    function draw() {
-      animFrameId = requestAnimationFrame(draw);
-      analyser.getByteFrequencyData(data);
-      const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
-      ctx.fillStyle = isDark ? '#16161d' : '#ffffff';
-      ctx.fillRect(0, 0, W, H);
-      const barW = (W / bufLen) * 2.5;
-      let x = 0;
-      for (let i = 0; i < bufLen; i++) {
-        const v = data[i] / 255;
-        const barH = v * H * 0.9;
-        ctx.fillStyle = `hsl(258, ${60 + v*40}%, ${40 + v*30}%)`;
-        ctx.beginPath();
-        if (ctx.roundRect) {
-          ctx.roundRect(x, (H - barH) / 2, Math.max(barW - 1, 1), barH, 2);
-        } else {
-          ctx.rect(x, (H - barH) / 2, Math.max(barW - 1, 1), barH);
-        }
-        ctx.fill();
-        x += barW;
-      }
-    }
-    draw();
-  }
-
   function stopVisualizer() {
     if (animFrameId) cancelAnimationFrame(animFrameId);
     if (audioCtx) { audioCtx.close(); audioCtx = null; }
@@ -193,266 +165,220 @@
     dom.visualizer.classList.remove('is-visible');
   }
 
-  // ---- Status ----
-  function updateStatus() {
-    dom.queueCount.textContent = chunkQueue.length;
-    dom.sentCount.textContent  = sentTotal;
-    const total = sentTotal + chunkQueue.length;
-    dom.progressBar.style.width = (total === 0 ? 0 : Math.round((sentTotal / total) * 100)) + '%';
-  }
-
-  // ---- Transcript: remove placeholder once ----
-  function ensureNoPlaceholder() {
-    if (placeholderEl) { placeholderEl.remove(); placeholderEl = null; }
+  // ---- Transcript DOM helpers ----
+  function removePlaceholder() {
     const p = dom.transcriptBody.querySelector('.transcript__placeholder');
     if (p) p.remove();
   }
 
-  // Interim (live typing) element — shown while user is speaking
-  function getOrCreateInterim() {
-    if (!dom.interimEl) {
-      ensureNoPlaceholder();
-      const seg = document.createElement('div');
-      seg.className = 'transcript__segment transcript__interim';
-      const timeEl = document.createElement('span');
-      timeEl.className = 'transcript__time';
-      timeEl.id = 'interimTime';
-      const textEl = document.createElement('span');
-      textEl.className = 'transcript__text transcript__text--interim';
-      textEl.id = 'interimText';
-      seg.appendChild(timeEl);
-      seg.appendChild(textEl);
-      dom.transcriptBody.appendChild(seg);
-      dom.interimEl = seg;
+  /* Live interim line — appears while user is speaking */
+  function showInterim(text) {
+    if (!text) { removeInterim(); return; }
+    removePlaceholder();
+    if (!interimEl) {
+      interimEl = document.createElement('div');
+      interimEl.className = 'transcript__segment transcript__interim';
+      interimEl.innerHTML =
+        '<span class="transcript__time" id="iTime"></span>' +
+        '<span class="transcript__text transcript__text--interim" id="iText"></span>';
+      dom.transcriptBody.appendChild(interimEl);
     }
-    return dom.interimEl;
-  }
-
-  function updateInterim(text) {
-    if (!text) {
-      if (dom.interimEl) { dom.interimEl.remove(); dom.interimEl = null; }
-      return;
-    }
-    const seg = getOrCreateInterim();
-    seg.querySelector('#interimTime').textContent = getTimestamp();
-    seg.querySelector('#interimText').textContent = text;
+    document.getElementById('iTime').textContent = timestamp();
+    document.getElementById('iText').textContent  = text;
     dom.transcriptBody.scrollTop = dom.transcriptBody.scrollHeight;
   }
 
-  function commitInterim(text) {
-    // Remove interim element
-    if (dom.interimEl) { dom.interimEl.remove(); dom.interimEl = null; }
-    if (!text || !text.trim()) return;
-    appendTranscript(text.trim());
+  function removeInterim() {
+    if (interimEl) { interimEl.remove(); interimEl = null; }
   }
 
-  function appendTranscript(text) {
-    if (!text || !text.trim()) return;
-    ensureNoPlaceholder();
+  /* Commit a final phrase */
+  function commitPhrase(text) {
+    removeInterim();
+    text = (text || '').trim();
+    if (!text) return;
+    removePlaceholder();
+    transcript.push({ time: timestamp(), text });
 
-    const time = getTimestamp();
-    transcript.push({ time, text });
-
-    const seg = document.createElement('div');
+    const seg  = document.createElement('div');
     seg.className = 'transcript__segment';
 
-    const timeEl = document.createElement('span');
-    timeEl.className = 'transcript__time';
-    timeEl.textContent = time;
+    const tEl  = document.createElement('span');
+    tEl.className   = 'transcript__time';
+    tEl.textContent = timestamp();
 
-    const textEl = document.createElement('span');
-    textEl.className = 'transcript__text is-new';
-    textEl.textContent = text;
+    const pEl  = document.createElement('span');
+    pEl.className   = 'transcript__text is-new';
+    pEl.textContent = text;
 
-    seg.appendChild(timeEl);
-    seg.appendChild(textEl);
-
-    // Insert before interim if exists
+    seg.appendChild(tEl);
+    seg.appendChild(pEl);
     dom.transcriptBody.appendChild(seg);
     dom.transcriptBody.scrollTop = dom.transcriptBody.scrollHeight;
-
-    setTimeout(() => { textEl.classList.remove('is-new'); textEl.style.color = ''; }, 2500);
+    setTimeout(() => { pEl.classList.remove('is-new'); }, 2500);
   }
 
-  // ---- Web Speech API (Chrome, Edge, Safari) ----
+  // ---- Web Speech API ----
   function startSpeechRecognition() {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      console.log('[VT] Speech API not available, using backend chunks only');
+    if (!HAS_SPEECH_API) {
+      setStatus('No Speech API — using server transcription');
       return;
     }
 
-    recognition = new SR();
+    // Always recreate to avoid stale state
+    if (recognition) {
+      try { recognition.abort(); } catch(e) {}
+    }
+
+    recognition = new SpeechRecognition();
+    recognition.lang            = dom.langSelect.value;
     recognition.continuous      = true;
-    recognition.interimResults  = true;   // KEY: show text while speaking
+    recognition.interimResults  = true;
     recognition.maxAlternatives = 1;
-    recognition.lang = dom.langSelect.value;
+
+    recognition.onstart = () => {
+      setStatus('Listening...');
+    };
 
     recognition.onresult = (e) => {
       let interim = '';
-      let finalText = '';
-
       for (let i = e.resultIndex; i < e.results.length; i++) {
-        const t = e.results[i][0].transcript;
-        if (e.results[i].isFinal) {
-          finalText += t;
+        const res  = e.results[i];
+        const text = res[0].transcript;
+        if (res.isFinal) {
+          commitPhrase(text);
+          setStatus('Got: ' + text.slice(0, 40));
         } else {
-          interim += t;
+          interim += text;
         }
       }
-
-      // Show interim text immediately (live display)
-      if (interim) {
-        updateInterim(interim);
-      }
-
-      // Commit final text
-      if (finalText) {
-        commitInterim(finalText);
-      }
+      showInterim(interim || null);
     };
 
+    recognition.onspeechstart = () => setStatus('Speech detected...');
+    recognition.onspeechend   = () => setStatus('Processing...');
+
     recognition.onerror = (e) => {
-      if (e.error === 'no-speech') return; // normal, ignore
-      if (e.error === 'aborted')   return; // we stopped it
-      console.warn('[VT] Speech recognition error:', e.error);
-      // Try to restart on network errors
-      if (e.error === 'network' && isRecording) {
-        setTimeout(() => {
-          if (isRecording) restartRecognition();
-        }, 1000);
+      setStatus('Error: ' + e.error);
+      if (e.error === 'no-speech')  return;   // silence — normal
+      if (e.error === 'aborted')    return;   // we stopped it
+      if (e.error === 'not-allowed') {
+        showError('Microphone permission denied for speech recognition.');
+        stopRecording();
+        return;
+      }
+      // For other errors, try restart after a moment
+      if (isRecording) {
+        setTimeout(() => { if (isRecording) startSpeechRecognition(); }, 500);
       }
     };
 
     recognition.onend = () => {
-      // Always restart while recording (browser stops it after silence)
+      // Browser stopped recognition — restart if still recording
       if (isRecording) {
-        setTimeout(() => {
-          if (isRecording && recognition) restartRecognition();
-        }, 100);
+        setStatus('Restarting recognition...');
+        setTimeout(() => { if (isRecording) startSpeechRecognition(); }, 100);
       }
     };
 
     try {
       recognition.start();
-      console.log('[VT] Speech recognition started, lang:', recognition.lang);
-    } catch(e) {
-      console.warn('[VT] Could not start recognition:', e);
+    } catch (e) {
+      setStatus('Recognition start error: ' + e.message);
+      setTimeout(() => { if (isRecording) startSpeechRecognition(); }, 1000);
     }
-  }
-
-  function restartRecognition() {
-    if (!recognition) return;
-    recognition.onend = null;
-    try { recognition.abort(); } catch(e) {}
-    // Brief delay then recreate
-    setTimeout(() => {
-      if (isRecording) startSpeechRecognition();
-    }, 200);
   }
 
   function stopSpeechRecognition() {
-    if (recognition) {
-      recognition.onend = null;
-      recognition.onresult = null;
-      try { recognition.abort(); } catch(e) {}
-      recognition = null;
-    }
-    updateInterim(''); // clear any pending interim
+    if (!recognition) return;
+    recognition.onend    = null;
+    recognition.onresult = null;
+    recognition.onerror  = null;
+    try { recognition.abort(); } catch(e) {}
+    recognition = null;
+    removeInterim();
+    setStatus('');
   }
 
-  // ---- Chunk Upload (backend) — primary for Firefox, secondary for others ----
+  // ---- MediaRecorder chunks (backend) ----
   async function uploadChunk(entry) {
-    const formData = new FormData();
-    formData.append('audio', entry.blob, `chunk-${entry.id}.webm`);
-    formData.append('id', String(entry.id));
-    const r = await fetch(CONFIG.backendUrl, { method: 'POST', body: formData });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const fd = new FormData();
+    fd.append('audio', entry.blob, `chunk-${entry.id}.webm`);
+    fd.append('id', String(entry.id));
+    const r = await fetch('/api/audio-chunk', { method: 'POST', body: fd });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
   }
 
-  async function processQueue() {
+  let isProcessing = false;
+  async function drainQueue() {
     while (chunkQueue.length > 0) {
-      const entry = chunkQueue[0];
+      const e = chunkQueue[0];
       try {
-        const result = await uploadChunk(entry);
+        const res = await uploadChunk(e);
         chunkQueue.shift();
         sentTotal++;
-        updateStatus();
-
-        // For Firefox (no Speech API): show backend transcription
-        if (!HAS_SPEECH_API && result && result.transcription) {
-          appendTranscript(result.transcription);
+        updateStatusBar();
+        // Show server transcription only when Speech API is unavailable
+        if (!HAS_SPEECH_API && res && res.transcription) {
+          commitPhrase(res.transcription);
         }
       } catch (err) {
-        entry.retries++;
-        if (entry.retries >= CONFIG.maxRetries) {
-          console.warn(`[VT] Chunk ${entry.id} failed permanently`);
-          chunkQueue.shift();
-          updateStatus();
-        } else {
-          await new Promise(r => setTimeout(r, CONFIG.retryDelayMs));
-        }
+        e.retries = (e.retries || 0) + 1;
+        if (e.retries >= 3) { chunkQueue.shift(); updateStatusBar(); }
+        else await new Promise(r => setTimeout(r, 1000));
       }
     }
   }
 
-  let isProcessing = false;
   function enqueueChunk(blob) {
-    chunkQueue.push({ id: ++chunkIdSeq, blob, retries: 0 });
-    updateStatus();
+    chunkQueue.push({ id: ++chunkIdSeq, blob });
+    updateStatusBar();
     if (!isProcessing) {
       isProcessing = true;
-      processQueue().finally(() => { isProcessing = false; });
+      drainQueue().finally(() => { isProcessing = false; });
     }
+  }
+
+  function updateStatusBar() {
+    dom.queueCount.textContent = chunkQueue.length;
+    dom.sentCount.textContent  = sentTotal;
+    const total = sentTotal + chunkQueue.length;
+    dom.progressBar.style.width = (total ? Math.round(sentTotal / total * 100) : 0) + '%';
   }
 
   // ---- Recording ----
   async function startRecording() {
+    setStatus('Requesting microphone...');
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          sampleRate:       48000,
-        },
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true }
       });
-    } catch (err) {
-      showError(
-        err.name === 'NotAllowedError'
-          ? 'Microphone access denied. Allow microphone in your browser settings and reload the page.'
-          : 'Could not access microphone: ' + err.message
-      );
+    } catch (e) {
+      showError(e.name === 'NotAllowedError'
+        ? 'Microphone access denied. Allow microphone in your browser settings and reload.'
+        : 'Microphone error: ' + e.message);
+      setStatus('');
       return;
     }
 
-    // Best available MIME type
-    const mimeTypes = [
-      'audio/webm;codecs=opus',
-      'audio/webm',
-      'audio/ogg;codecs=opus',
-      'audio/ogg',
-      'audio/mp4',
-      '',
-    ];
-    const mimeType = mimeTypes.find(m => !m || MediaRecorder.isTypeSupported(m)) || '';
+    // Pick best supported MIME
+    const mime = ['audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus','audio/ogg','audio/mp4','']
+      .find(m => !m || MediaRecorder.isTypeSupported(m));
 
     try {
-      mediaRecorder = new MediaRecorder(stream, { mimeType: mimeType || undefined });
+      mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : {});
     } catch(e) {
-      mediaRecorder = new MediaRecorder(stream);
+      mediaRecorder = new MediaRecorder(mediaStream);
     }
 
     mediaRecorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) enqueueChunk(e.data);
     };
+    mediaRecorder.onerror = () => { stopRecording(); showError('Recording error. Try again.'); };
 
-    mediaRecorder.onerror = () => {
-      stopRecording();
-      showError('Recording error. Please try again.');
-    };
-
-    mediaRecorder.start(CONFIG.chunkDurationMs);
+    // 1.5s chunks for Firefox (no speech API), 5s for others
+    mediaRecorder.start(HAS_SPEECH_API ? 5000 : 1500);
 
     isRecording = true;
     dom.recordBtn.classList.add('is-recording');
@@ -460,27 +386,21 @@
     dom.statusSection.classList.add('is-visible');
 
     startTimer();
-    initVisualizer(stream);
+    startVisualizer(mediaStream);
     startSpeechRecognition();
-
-    console.log(`[VT] Recording started. MIME=${mimeType || 'default'}, chunkMs=${CONFIG.chunkDurationMs}`);
   }
 
   function stopRecording() {
     stopSpeechRecognition();
-
     if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
-    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
     mediaRecorder = null;
     isRecording   = false;
-
     dom.recordBtn.classList.remove('is-recording');
     dom.btnLabel.textContent = 'Start';
-
     stopTimer();
     stopVisualizer();
-
-    console.log('[VT] Recording stopped.');
+    setStatus('');
   }
 
   function toggleRecording() {
@@ -488,67 +408,61 @@
   }
 
   // ---- Transcript actions ----
-  function getFullText() {
-    return transcript.map(t => `[${t.time}] ${t.text}`).join('\n');
-  }
+  const getFullText = () => transcript.map(t => `[${t.time}] ${t.text}`).join('\n');
 
   function copyTranscript() {
-    const text = getFullText();
-    if (!text) { showToast('Nothing to copy'); return; }
-    navigator.clipboard
-      ? navigator.clipboard.writeText(text).then(() => showToast('Copied'))
-      : (document.execCommand('copy'), showToast('Copied'));
+    if (!transcript.length) { showToast('Nothing to copy'); return; }
+    (navigator.clipboard || { writeText: () => Promise.reject() })
+      .writeText(getFullText())
+      .then(() => showToast('Copied'))
+      .catch(() => { document.execCommand('copy'); showToast('Copied'); });
   }
 
   function downloadTranscript() {
-    const text = getFullText();
-    if (!text) { showToast('Nothing to download'); return; }
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-    const url  = URL.createObjectURL(blob);
-    const a    = Object.assign(document.createElement('a'), { href: url, download: `transcript-${new Date().toISOString().slice(0,16)}.txt` });
-    a.click();
+    if (!transcript.length) { showToast('Nothing to download'); return; }
+    const url = URL.createObjectURL(new Blob([getFullText()], { type: 'text/plain' }));
+    Object.assign(document.createElement('a'), {
+      href: url,
+      download: `transcript-${new Date().toISOString().slice(0,16)}.txt`
+    }).click();
     URL.revokeObjectURL(url);
     showToast('Downloaded');
   }
 
   function clearTranscript() {
     transcript.length = 0;
-    dom.interimEl = null;
-    dom.transcriptBody.innerHTML = '<p class="transcript__placeholder">Press "Start" and begin speaking</p>';
-    placeholderEl = dom.transcriptBody.querySelector('.transcript__placeholder');
+    interimEl = null;
+    dom.transcriptBody.innerHTML =
+      '<p class="transcript__placeholder">Press "Start" and begin speaking</p>';
     showToast('Cleared');
   }
 
   // ---- Events ----
-  dom.recordBtn.addEventListener('click',    toggleRecording);
-  dom.themeToggle.addEventListener('click',  toggleTheme);
-  dom.errorClose.addEventListener('click',   hideError);
-  dom.copyBtn.addEventListener('click',      copyTranscript);
-  dom.downloadBtn.addEventListener('click',  downloadTranscript);
-  dom.clearBtn.addEventListener('click',     clearTranscript);
-
-  dom.recordBtn.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleRecording(); }
-  });
-
+  dom.recordBtn.addEventListener('click', toggleRecording);
+  dom.themeToggle.addEventListener('click', toggleTheme);
+  dom.errorClose.addEventListener('click', hideError);
+  dom.copyBtn.addEventListener('click', copyTranscript);
+  dom.downloadBtn.addEventListener('click', downloadTranscript);
+  dom.clearBtn.addEventListener('click', clearTranscript);
   dom.langSelect.addEventListener('change', () => {
     if (isRecording) { stopSpeechRecognition(); startSpeechRecognition(); }
   });
 
-  document.addEventListener('keydown', (e) => {
+  dom.recordBtn.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleRecording(); }
+  });
+
+  document.addEventListener('keydown', e => {
     if (e.key === 'Escape') hideError();
-    if (e.code === 'Space' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SELECT') {
+    if (e.code === 'Space' && !['INPUT','BUTTON','SELECT','TEXTAREA'].includes(e.target.tagName)) {
       e.preventDefault(); toggleRecording();
     }
     if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); downloadTranscript(); }
   });
 
-  // Service Worker
+  // Service Worker (PWA)
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
-
-  // Store placeholder ref
-  placeholderEl = dom.transcriptBody.querySelector('.transcript__placeholder');
 
 })();
