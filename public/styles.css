@@ -419,6 +419,25 @@ body {
   opacity: .8;
 }
 
+/* --- Debug Panel --- */
+.diag-wrap { display: flex; flex-direction: column; gap: .4rem; }
+
+.diag-panel {
+  background: #0a0a0f;
+  border: 1px solid #2a2a35;
+  border-radius: 8px;
+  padding: .6rem;
+  max-height: 160px;
+  overflow-y: auto;
+  font-family: 'Menlo', 'Consolas', monospace;
+}
+
+.diag-log { display: flex; flex-direction: column; gap: .15rem; }
+
+.diag__row { font-size: .68rem; display: flex; gap: .4rem; }
+.diag__label { color: #6c5ce7; min-width: 90px; flex-shrink: 0; }
+.diag__val   { color: #aaa; word-break: break-all; }
+
 /* --- Footer --- */
 .footer {
   display: flex;
