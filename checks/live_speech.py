@@ -32,13 +32,15 @@ with sync_playwright() as pw:
                     const output = audio.createMediaStreamDestination();
                     source.connect(output);
                     window.testSource = source;
-                    source.start();
+                    window.playTestSpeech = () => source.start();
                     return output.stream;
                 };
             }""", speech)
             page.get_by_role("button", name="Start or stop recording").click()
+            page.get_by_text("Listening…", exact=True).first.wait_for(timeout=90000)
+            page.evaluate("window.playTestSpeech()")
             partial = page.locator("#iText")
-            partial.filter(has_text=re.compile("[а-яё]", re.I)).wait_for(timeout=70000)
+            partial.filter(has_text=re.compile(r"\b(один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)\b", re.I)).wait_for(timeout=70000)
             print(name, "during recording:", partial.inner_text(), flush=True)
             assert page.locator("#btnLabel").inner_text() == "Stop"
             page.get_by_role("button", name="Start or stop recording").click()
