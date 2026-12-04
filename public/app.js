@@ -208,7 +208,20 @@
       });
     }
     const url = new URL('/models/vosk-model-' + name + '.tar.gz', location.origin);
-    model = await Vosk.createModel(url.href);
+    url.searchParams.set('layout', '2');
+    const candidate = new Vosk.Model(url.href);
+    let timer;
+    try {
+      await new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Speech model loading timed out.')), 120000);
+        candidate.on('load', event => event.result ? resolve() : reject(new Error('Speech model failed to load.')));
+        candidate.on('error', event => reject(new Error(event.error || 'Speech model failed to load.')));
+      });
+    } catch (error) {
+      candidate.terminate();
+      throw error;
+    } finally { clearTimeout(timer); }
+    model = candidate;
     modelName = name;
   }
 

@@ -19,11 +19,20 @@ def pack_model(source, destination):
         root = PurePosixPath(configs[0]).parents[1]
         archive.getinfo(str(root / "am/final.mdl"))
         with tarfile.open(destination, "w:gz", compresslevel=3, format=tarfile.GNU_FORMAT) as tar:
+            directories = set()
             for entry in archive.infolist():
                 path = PurePosixPath(entry.filename)
                 if entry.is_dir() or not path.is_relative_to(root) or ".." in path.parts:
                     continue
-                member = tarfile.TarInfo(str("model" / path.relative_to(root)))
+                target = "model" / path.relative_to(root)
+                for parent in reversed(target.parents):
+                    if parent != PurePosixPath(".") and parent not in directories:
+                        directory = tarfile.TarInfo(str(parent))
+                        directory.type = tarfile.DIRTYPE
+                        directory.mode = 0o755
+                        tar.addfile(directory)
+                        directories.add(parent)
+                member = tarfile.TarInfo(str(target))
                 member.size = entry.file_size
                 with archive.open(entry) as data:
                     tar.addfile(member, data)
