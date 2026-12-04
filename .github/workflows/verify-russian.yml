@@ -1,0 +1,19 @@
+name: Check live Russian transcription
+on:
+  push:
+    branches: [verify/russian-live-speech]
+permissions:
+  contents: read
+jobs:
+  speech:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium firefox webkit
+          espeak-ng -v ru -s 135 -w "$RUNNER_TEMP/russian.wav" "Один два три четыре пять шесть семь восемь девять десять."
+      - run: python checks/live_speech.py
