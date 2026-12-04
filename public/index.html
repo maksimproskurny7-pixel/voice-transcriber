@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#0e0e12">
   <meta name="description" content="Real-time voice transcription in browser">
+  <link rel="icon" href="icon-192.svg">
   <link rel="manifest" href="manifest.json">
   <title>Voice Transcriber</title>
   <link rel="stylesheet" href="styles.css">
@@ -56,22 +57,7 @@
         <span class="control__label" id="btnLabel">Start</span>
       </button>
       <div class="control__timer" id="timer">00:00</div>
-      <div class="control__status" id="statusText"></div>
-    </section>
-
-    <!-- Status Bar -->
-    <section class="status" id="statusSection" aria-live="polite">
-      <div class="status__row">
-        <span class="status__label">Queue</span>
-        <span class="status__value" id="queueCount">0</span>
-      </div>
-      <div class="status__row">
-        <span class="status__label">Sent</span>
-        <span class="status__value" id="sentCount">0</span>
-      </div>
-      <div class="status__progress">
-        <div class="status__bar" id="progressBar"></div>
-      </div>
+      <div class="control__status" id="statusText" role="status"></div>
     </section>
 
     <!-- Transcript Output -->

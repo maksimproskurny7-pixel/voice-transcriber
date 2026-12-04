@@ -1,4 +1,4 @@
-const CACHE = 'vt-v2';
+const CACHE = 'vt-v3';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon-192.svg'];
 
 self.addEventListener('install', (e) => {
@@ -9,19 +9,13 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+      Promise.all(keys.filter(k => k.startsWith('vt-') && k !== CACHE).map(k => caches.delete(k)))
     )
   );
   self.clients.claim();
 });
 
 self.addEventListener('fetch', (e) => {
-  // Network-first for API, cache-first for static
-  if (e.request.url.includes('/api/')) {
-    e.respondWith(fetch(e.request));
-  } else {
-    e.respondWith(
-      caches.match(e.request).then(r => r || fetch(e.request))
-    );
-  }
+  if (e.request.method !== 'GET' || !ASSETS.includes(new URL(e.request.url).pathname)) return;
+  e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
 });

@@ -1,9 +1,3 @@
-/* ============================================
-   Voice Transcriber v5
-   Diagnostic panel + reliable fallback
-   Works even when Speech API is blocked
-   ============================================ */
-
 (() => {
   'use strict';
 
@@ -20,10 +14,6 @@
     themeToggle:    $('themeToggle'),
     visualizer:     $('visualizerSection'),
     canvas:         $('waveformCanvas'),
-    statusSection:  $('statusSection'),
-    queueCount:     $('queueCount'),
-    sentCount:      $('sentCount'),
-    progressBar:    $('progressBar'),
     transcriptBody: $('transcriptBody'),
     errorOverlay:   $('errorOverlay'),
     errorText:      $('errorText'),
@@ -37,28 +27,22 @@
     diagLog:        $('diagLog'),
   };
 
-  // ---- State ----
-  let mediaStream   = null;
-  let mediaRecorder = null;
-  let recognition   = null;
-  let isRecording   = false;
-  let chunkIdSeq    = 0;
-  let sentTotal     = 0;
-  let startTime     = 0;
-  let timerInterval = null;
-  let analyser      = null;
-  let animFrameId   = null;
-  let audioCtx      = null;
-  let interimEl     = null;
-  let srFailed      = false;   // true if Speech API failed/blocked
-
-  const transcript  = [];
-  const chunkQueue  = [];
+  let mediaStream, audioCtx, analyser, animFrameId, interimEl, timerInterval;
+  let startTime = 0;
+  let recording = false;
+  let recognizer, processor, model, modelName, nativeRecognition;
+  let partial = '';
+  const transcript = [];
+  const models = {
+    ru: 'small-ru-0.22', en: 'small-en-us-0.15', de: 'small-de-0.15',
+    fr: 'small-fr-0.22', es: 'small-es-0.42', kk: 'small-kz-0.42',
+    uk: 'small-uk-v3-nano', zh: 'small-cn-0.22', ja: 'small-ja-0.22'
+  };
 
   // ---- Init ----
   initTheme();
   diag('Browser', navigator.userAgent.slice(0, 80));
-  diag('Speech API', SR ? 'Available' : 'NOT available (Firefox?)');
+  diag('Speech API', SR ? 'Available' : 'Unavailable');
   diag('Protocol', location.protocol);
 
   // ---- Diagnostic log (visible on page) ----
@@ -67,19 +51,19 @@
     if (!dom.diagLog) return;
     const row = document.createElement('div');
     row.className = 'diag__row';
-    row.innerHTML = `<span class="diag__label">${label}:</span> <span class="diag__val">${value}</span>`;
+    row.textContent = label + ': ' + value;
     dom.diagLog.appendChild(row);
     dom.diagLog.scrollTop = dom.diagLog.scrollHeight;
   }
 
   // ---- Theme ----
   function initTheme() {
-    document.documentElement.setAttribute('data-theme', localStorage.getItem('vt-theme') || 'dark');
+    try { document.documentElement.setAttribute('data-theme', localStorage.getItem('vt-theme') || 'dark'); } catch {}
   }
   function toggleTheme() {
     const t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', t);
-    localStorage.setItem('vt-theme', t);
+    try { localStorage.setItem('vt-theme', t); } catch {}
   }
 
   // ---- Status line ----
@@ -132,7 +116,7 @@
   // ---- Waveform ----
   function startVisualizer(stream) {
     try {
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
       audioCtx.createMediaStreamSource(stream).connect(analyser);
@@ -159,7 +143,7 @@
   }
   function stopVisualizer() {
     if (animFrameId) cancelAnimationFrame(animFrameId);
-    if (audioCtx) { audioCtx.close(); audioCtx = null; }
+
     analyser = null;
     dom.visualizer.classList.remove('is-visible');
   }
@@ -203,7 +187,8 @@
     seg.className = 'transcript__segment';
     seg.innerHTML =
       `<span class="transcript__time">${ts()}</span>` +
-      `<span class="transcript__text is-new">${text}</span>`;
+      `<span class="transcript__text is-new"></span>`;
+    seg.lastElementChild.textContent = text;
     dom.transcriptBody.appendChild(seg);
     dom.transcriptBody.scrollTop = dom.transcriptBody.scrollHeight;
     setTimeout(() => {
@@ -212,216 +197,159 @@
     }, 2500);
   }
 
-  // ---- Web Speech API ----
-  function startSpeechRecognition() {
-    if (!SR || srFailed) {
-      diag('SR', 'Skipped — using backend chunks');
-      return;
+  async function loadModel(name) {
+    if (model && modelName === name) return;
+    if (model) model.terminate();
+    model = null;
+    setStatus('Loading speech model (first use may take a minute)…');
+    if (!window.Vosk) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = '/vosk.js';
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('Could not download the speech engine.'));
+        document.head.appendChild(script);
+      });
     }
+    const url = new URL('/models/vosk-model-' + name + '.zip', location.origin);
+    model = await Vosk.createModel(url.href);
+    modelName = name;
+  }
 
-    if (recognition) {
-      try { recognition.abort(); } catch(e) {}
-    }
-
-    recognition = new SR();
-    recognition.lang           = dom.langSelect.value;
-    recognition.continuous     = true;
-    recognition.interimResults = true;
-    recognition.maxAlternatives = 1;
-
-    recognition.onstart  = () => { setStatus('Listening...'); diag('SR', 'Started, lang=' + recognition.lang); };
-    recognition.onspeechstart = () => setStatus('Speech detected...');
-    recognition.onspeechend   = () => setStatus('Processing...');
-
-    recognition.onresult = (e) => {
-      let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const r = e.results[i];
-        if (r.isFinal) {
-          commitPhrase(r[0].transcript);
-          setStatus('Got text');
-          diag('SR result', r[0].transcript.slice(0, 60));
-        } else {
-          interim += r[0].transcript;
-        }
+  function startNative(language) {
+    if (!SR) throw new Error('Speech model unavailable. Check your connection and try again.');
+    const engine = nativeRecognition = new SR();
+    engine.lang = language;
+    engine.interimResults = true;
+    engine.continuous = true;
+    engine.onresult = event => {
+      partial = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        if (result.isFinal) commitPhrase(result[0].transcript);
+        else partial += result[0].transcript;
       }
-      showInterim(interim || null);
+      showInterim(partial);
     };
-
-    recognition.onerror = (e) => {
-      diag('SR error', e.error);
-      if (e.error === 'no-speech')  return;
-      if (e.error === 'aborted')    return;
-      if (e.error === 'not-allowed') {
-        showError('Microphone denied for speech recognition. Check browser permissions.');
-        srFailed = true;
-        stopRecording();
-        return;
-      }
-      if (e.error === 'network' || e.error === 'service-not-allowed') {
-        // Google Speech API blocked in this region — switch to backend-only mode
-        setStatus('Speech API blocked — using server mode');
-        diag('SR', 'Network/service blocked — fallback to backend');
-        srFailed = true;
-        // Restart MediaRecorder with smaller chunks for near-real-time
-        restartMediaRecorderFast();
-        return;
-      }
-      // Other errors — try restart
-      if (isRecording) setTimeout(() => { if (isRecording) startSpeechRecognition(); }, 500);
+    engine.onerror = event => {
+      if (event.error === 'no-speech') return;
+      stopRecording();
+      showError('Speech recognition: ' + event.error);
     };
-
-    recognition.onend = () => {
-      diag('SR', 'onend fired, isRecording=' + isRecording);
-      if (isRecording && !srFailed) {
-        setTimeout(() => { if (isRecording && !srFailed) startSpeechRecognition(); }, 150);
+    engine.onend = () => {
+      if (recording && nativeRecognition === engine) {
+        try { engine.start(); } catch { stopRecording(); }
       }
     };
-
-    try {
-      recognition.start();
-    } catch(e) {
-      diag('SR start error', e.message);
-      setTimeout(() => { if (isRecording && !srFailed) startSpeechRecognition(); }, 1000);
-    }
+    engine.start();
   }
 
-  function stopSpeechRecognition() {
-    if (!recognition) return;
-    recognition.onend = null; recognition.onresult = null; recognition.onerror = null;
-    try { recognition.abort(); } catch(e) {}
-    recognition = null;
-    removeInterim();
-  }
-
-  // Switch to 500ms chunks when SR fails
-  function restartMediaRecorderFast() {
-    if (!mediaRecorder || !mediaStream) return;
-    if (mediaRecorder.state !== 'inactive') mediaRecorder.stop();
-    setTimeout(() => {
-      if (!isRecording || !mediaStream) return;
-      const mime = mediaRecorder.mimeType || '';
-      try {
-        mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : {});
-      } catch(e) {
-        mediaRecorder = new MediaRecorder(mediaStream);
-      }
-      mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) enqueueChunk(e.data); };
-      mediaRecorder.start(1000); // 1s chunks for near-real-time backend
-      diag('Recorder', 'Restarted at 1000ms chunks');
-    }, 200);
-  }
-
-  // ---- Backend upload ----
-  let isProcessing = false;
-  async function drainQueue() {
-    while (chunkQueue.length > 0) {
-      const e = chunkQueue[0];
-      try {
-        const fd = new FormData();
-        fd.append('audio', e.blob, `chunk-${e.id}.webm`);
-        fd.append('id', String(e.id));
-        const r = await fetch('/api/audio-chunk', { method: 'POST', body: fd });
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        const res = await r.json();
-        chunkQueue.shift();
-        sentTotal++;
-        updateStatusBar();
-        // Show server text only when SR is unavailable or failed
-        if ((!SR || srFailed) && res && res.transcription) {
-          commitPhrase(res.transcription);
-          diag('Backend', res.transcription.slice(0, 50));
-        }
-      } catch(err) {
-        e.retries = (e.retries || 0) + 1;
-        diag('Upload error', err.message);
-        if (e.retries >= 3) { chunkQueue.shift(); updateStatusBar(); }
-        else await new Promise(r => setTimeout(r, 1000));
-      }
-    }
-  }
-
-  function enqueueChunk(blob) {
-    chunkQueue.push({ id: ++chunkIdSeq, blob });
-    updateStatusBar();
-    if (!isProcessing) {
-      isProcessing = true;
-      drainQueue().finally(() => { isProcessing = false; });
-    }
-  }
-
-  function updateStatusBar() {
-    dom.queueCount.textContent = chunkQueue.length;
-    dom.sentCount.textContent  = sentTotal;
-    const total = sentTotal + chunkQueue.length;
-    dom.progressBar.style.width = (total ? Math.round(sentTotal / total * 100) : 0) + '%';
-  }
-
-  // ---- Recording ----
   async function startRecording() {
-    srFailed = false;
-    setStatus('Requesting microphone...');
-
+    dom.recordBtn.disabled = dom.langSelect.disabled = true;
+    hideError();
     try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    } catch(e) {
-      showError(e.name === 'NotAllowedError'
-        ? 'Microphone access denied. Allow it in browser settings and reload.'
-        : 'Microphone error: ' + e.message);
-      setStatus('');
-      return;
-    }
-    diag('Mic', 'Granted');
-
-    const mimes = ['audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus','audio/ogg','audio/mp4',''];
-    const mime  = mimes.find(m => !m || MediaRecorder.isTypeSupported(m));
-    diag('MIME', mime || 'default');
-
-    try {
-      mediaRecorder = new MediaRecorder(mediaStream, mime ? { mimeType: mime } : {});
-    } catch(e) {
-      mediaRecorder = new MediaRecorder(mediaStream);
-    }
-
-    mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) enqueueChunk(e.data); };
-    mediaRecorder.onerror = () => { stopRecording(); showError('Recording error. Try again.'); };
-
-    // SR = 5s chunks, no SR = 1s chunks (near-realtime via backend)
-    const interval = SR ? 5000 : 1000;
-    mediaRecorder.start(interval);
-    diag('Recorder', `Started, interval=${interval}ms`);
-
-    isRecording = true;
-    dom.recordBtn.classList.add('is-recording');
-    dom.btnLabel.textContent = 'Stop';
-    dom.statusSection.classList.add('is-visible');
-
-    startTimer();
-    startVisualizer(mediaStream);
-    startSpeechRecognition();
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone access requires HTTPS and a supported browser.');
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const resumed = audioCtx.resume();
+      resumed.catch(() => {});
+      setStatus('Requesting microphone…');
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      let timer;
+      try {
+        await Promise.race([resumed, new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Audio input did not start. Check the selected audio device and try again.')), 12000);
+        })]);
+      } finally { clearTimeout(timer); }
+      const language = dom.langSelect.value;
+      const name = models[language.split('-')[0]];
+      let local = false;
+      if (name) {
+        try { await loadModel(name); local = true; }
+        catch (error) {
+          diag('Model', error?.message || 'Download failed');
+          if (!SR) throw new Error('Could not load the speech model. Check your connection and try again.');
+        }
+      }
+      partial = '';
+      if (local) {
+        const engine = recognizer = new model.KaldiRecognizer(audioCtx.sampleRate);
+        engine.on('partialresult', message => {
+          partial = message.result.partial;
+          showInterim(partial);
+        });
+        engine.on('result', message => {
+          partial = '';
+          commitPhrase(message.result.text);
+        });
+        engine.on('error', message => { stopRecording(); showError(String(message.error)); });
+        const source = audioCtx.createMediaStreamSource(mediaStream);
+        processor = audioCtx.createScriptProcessor(4096, 1, 1);
+        processor.onaudioprocess = event => engine.acceptWaveform(event.inputBuffer);
+        source.connect(processor);
+        processor.connect(audioCtx.destination);
+      } else {
+        startNative(language);
+      }
+      recording = true;
+      dom.btnLabel.textContent = 'Stop';
+      dom.recordBtn.classList.add('is-recording');
+      startTimer();
+      startVisualizer(mediaStream);
+      setStatus('Listening…');
+    } catch (error) {
+      stopRecording();
+      showError(error?.name === 'NotAllowedError' ? 'Allow microphone access in browser settings and try again.' : error?.message || 'Could not start recognition.');
+    } finally { dom.recordBtn.disabled = false; }
   }
 
   function stopRecording() {
-    stopSpeechRecognition();
-    if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
-    if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
-    mediaRecorder = null;
-    isRecording   = false;
-    dom.recordBtn.classList.remove('is-recording');
-    dom.btnLabel.textContent = 'Start';
-    stopTimer();
+    recording = false;
+    if (processor) { processor.disconnect(); processor.onaudioprocess = null; processor = null; }
+    if (recognizer) {
+      const engine = recognizer;
+      recognizer = null;
+      dom.recordBtn.disabled = dom.langSelect.disabled = true;
+      const finish = () => {
+        clearTimeout(timeout);
+        engine.remove();
+        if (partial) commitPhrase(partial);
+        partial = '';
+        dom.recordBtn.disabled = dom.langSelect.disabled = false;
+      };
+      const timeout = setTimeout(finish, 2000);
+      engine.addEventListener('result', finish, { once: true });
+      engine.retrieveFinalResult();
+    } else {
+      if (partial) commitPhrase(partial);
+      partial = '';
+      dom.langSelect.disabled = false;
+    }
+    if (nativeRecognition) {
+      nativeRecognition.onend = nativeRecognition.onresult = nativeRecognition.onerror = null;
+      nativeRecognition.abort();
+      nativeRecognition = null;
+    }
+    if (mediaStream) { mediaStream.getTracks().forEach(track => track.stop()); mediaStream = null; }
     stopVisualizer();
+    if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+    stopTimer();
+    dom.btnLabel.textContent = 'Start';
+    dom.recordBtn.classList.remove('is-recording');
     setStatus('');
-    diag('Recording', 'Stopped');
   }
 
-  function toggleRecording() { isRecording ? stopRecording() : startRecording(); }
+  function toggleRecording() {
+    if (dom.recordBtn.disabled) return;
+    if (recording) stopRecording();
+    else startRecording();
+  }
 
   // ---- Transcript actions ----
   const getText = () => transcript.map(t => `[${t.time}] ${t.text}`).join('\n');
 
   function copyTranscript() {
     if (!transcript.length) { showToast('Nothing to copy'); return; }
+    if (!navigator.clipboard) { showToast('Clipboard unavailable. Select the text to copy it.'); return; }
     navigator.clipboard.writeText(getText()).then(() => showToast('Copied')).catch(() => showToast('Copy failed'));
   }
   function downloadTranscript() {
@@ -434,7 +362,7 @@
     showToast('Downloaded');
   }
   function clearTranscript() {
-    transcript.length = 0; interimEl = null;
+    transcript.length = 0; interimEl = null; partial = '';
     dom.transcriptBody.innerHTML = '<p class="transcript__placeholder">Press "Start" and begin speaking</p>';
     showToast('Cleared');
   }
@@ -446,7 +374,6 @@
   dom.copyBtn.addEventListener('click', copyTranscript);
   dom.downloadBtn.addEventListener('click', downloadTranscript);
   dom.clearBtn.addEventListener('click', clearTranscript);
-  dom.langSelect.addEventListener('change', () => { if (isRecording) { stopSpeechRecognition(); startSpeechRecognition(); }});
 
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') hideError();
