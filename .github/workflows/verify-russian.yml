@@ -12,8 +12,16 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y espeak-ng
+          sudo apt-get install -y espeak-ng pulseaudio pulseaudio-utils
           python -m pip install playwright
           python -m playwright install --with-deps chromium firefox webkit
           espeak-ng -v ru -s 135 -w "$RUNNER_TEMP/russian.wav" "Один два три четыре пять шесть семь восемь девять десять."
-      - run: python checks/live_speech.py
+      - run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=test_output
+          pactl set-default-sink test_output
+          for i in {1..60}; do
+            if curl -fsS https://voice-transcriber-d7vy.vercel.app/app.js | grep -q "new Vosk.Model"; then break; fi
+            sleep 5
+          done
+          python checks/live_speech.py
