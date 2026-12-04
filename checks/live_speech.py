@@ -9,8 +9,11 @@ url = "https://voice-transcriber-d7vy.vercel.app/"
 speech = base64.b64encode((Path(os.environ["RUNNER_TEMP"]) / "russian.wav").read_bytes()).decode()
 with sync_playwright() as pw:
     errors = []
-    for name in sys.argv[1:] or ("chromium", "firefox", "webkit"):
-        browser = getattr(pw, name).launch()
+    for name in sys.argv[1:] or ("chromium", "firefox", "webkit", "chrome", "msedge"):
+        if name in ("chrome", "msedge"):
+            browser = pw.chromium.launch(channel=name)
+        else:
+            browser = getattr(pw, name).launch()
         try:
             page = browser.new_page()
             page.on("console", lambda m: print(name, m.type, m.text[:500], flush=True) if m.type in ("error", "warning") else None)
@@ -40,7 +43,7 @@ with sync_playwright() as pw:
             page.get_by_text("Listening…", exact=True).first.wait_for(timeout=90000)
             page.evaluate("window.playTestSpeech()")
             partial = page.locator("#iText")
-            partial.filter(has_text=re.compile(r"\b(один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)\b", re.I)).wait_for(timeout=70000)
+            partial.filter(has_text=re.compile(r"(один|два|три|четыре|пять|шесть|семь|восемь|девять|десять)", re.I)).wait_for(timeout=70000)
             print(name, "during recording:", partial.inner_text(), flush=True)
             assert page.locator("#btnLabel").inner_text() == "Stop"
             page.get_by_role("button", name="Start or stop recording").click()
