@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "node -e \"require('fs').copyFileSync('node_modules/vosk-browser/dist/vosk.js','public/vosk.js')\""
+    "build": "python3 scripts/build_models.py"
   },
   "dependencies": {
     "vosk-browser": "0.0.8"

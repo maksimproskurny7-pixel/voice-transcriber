@@ -33,11 +33,7 @@
   let recognizer, processor, model, modelName, nativeRecognition;
   let partial = '';
   const transcript = [];
-  const models = {
-    ru: 'small-ru-0.22', en: 'small-en-us-0.15', de: 'small-de-0.15',
-    fr: 'small-fr-0.22', es: 'small-es-0.42', kk: 'small-kz-0.42',
-    uk: 'small-uk-v3-nano', zh: 'small-cn-0.22', ja: 'small-ja-0.22'
-  };
+  let models;
 
   // ---- Init ----
   initTheme();
@@ -211,7 +207,7 @@
         document.head.appendChild(script);
       });
     }
-    const url = new URL('/models/vosk-model-' + name + '.zip', location.origin);
+    const url = new URL('/models/vosk-model-' + name + '.tar.gz', location.origin);
     model = await Vosk.createModel(url.href);
     modelName = name;
   }
@@ -261,6 +257,11 @@
         })]);
       } finally { clearTimeout(timer); }
       const language = dom.langSelect.value;
+      if (!models) {
+        const response = await fetch('/speech-models.json');
+        if (!response.ok) throw new Error('Could not load the list of speech models.');
+        models = await response.json();
+      }
       const name = models[language.split('-')[0]];
       let local = false;
       if (name) {
