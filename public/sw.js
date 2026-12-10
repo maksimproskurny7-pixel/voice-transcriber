@@ -1,4 +1,4 @@
-const CACHE = 'vt-v3';
+const CACHE = 'vt-v4';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon-192.svg'];
 
 self.addEventListener('install', (e) => {
@@ -19,3 +19,4 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || !ASSETS.includes(new URL(e.request.url).pathname)) return;
   e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
 });
+

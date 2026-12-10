@@ -9,7 +9,6 @@
   const dom = {
     recordBtn:      $('recordBtn'),
     btnLabel:       $('btnLabel'),
-    timer:          $('timer'),
     langSelect:     $('langSelect'),
     themeToggle:    $('themeToggle'),
     visualizer:     $('visualizerSection'),
@@ -27,16 +26,18 @@
     diagLog:        $('diagLog'),
   };
 
-  let mediaStream, audioCtx, analyser, animFrameId, interimEl, timerInterval;
-  let startTime = 0;
+  let mediaStream, audioCtx, analyser, animFrameId, interimEl;
   let recording = false;
   let recognizer, processor, model, modelName, nativeRecognition;
   let partial = '';
-  const transcript = [];
+  let transcript = '';
+  const transcriptKey = 'vt-transcript-v1';
+  let storageWarningShown = false;
   let models;
 
   // ---- Init ----
   initTheme();
+  restoreTranscript();
   diag('Browser', navigator.userAgent.slice(0, 80));
   diag('Speech API', SR ? 'Available' : 'Unavailable');
   diag('Protocol', location.protocol);
@@ -88,27 +89,6 @@
     dom.errorOverlay.setAttribute('aria-hidden', 'true');
   }
 
-  // ---- Timer ----
-  function startTimer() {
-    startTime = Date.now();
-    dom.timer.classList.add('is-visible');
-    timerInterval = setInterval(() => {
-      const s = Math.floor((Date.now() - startTime) / 1000);
-      dom.timer.textContent =
-        String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
-    }, 500);
-  }
-  function stopTimer() {
-    clearInterval(timerInterval);
-    dom.timer.classList.remove('is-visible');
-    dom.timer.textContent = '00:00';
-  }
-  function ts() {
-    if (!startTime) return '0:00';
-    const s = Math.floor((Date.now() - startTime) / 1000);
-    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
-  }
-
   // ---- Waveform ----
   function startVisualizer(stream) {
     try {
@@ -150,21 +130,54 @@
     if (p) p.remove();
   }
 
+  function joinText(base, addition) {
+    addition = (addition || '').trim();
+    if (!base || !addition) return base || addition;
+    const separator = /^[,.!?;:，。！？；：、]/u.test(addition) ? '' : ' ';
+    return base + separator + addition;
+  }
+
+  function saveTranscript(liveText = '') {
+    try { localStorage.setItem(transcriptKey, JSON.stringify({ text: transcript, liveText })); }
+    catch (error) {
+      console.warn('Could not save transcript:', error);
+      if (!storageWarningShown) {
+        storageWarningShown = true;
+        showToast('Не удалось сохранить текст в браузере');
+      }
+    }
+  }
+
+  function restoreTranscript() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(transcriptKey) || 'null');
+      if (!saved || typeof saved.text !== 'string') return;
+      transcript = joinText(saved.text, typeof saved.liveText === 'string' ? saved.liveText : '');
+      if (transcript) renderTranscript();
+    } catch (error) { console.warn('Could not restore transcript:', error); }
+  }
+
+  function renderTranscript() {
+    removePlaceholder();
+    let textEl = dom.transcriptBody.querySelector('.transcript__text--final');
+    if (!textEl) {
+      textEl = document.createElement('span');
+      textEl.className = 'transcript__text--final';
+      dom.transcriptBody.insertBefore(textEl, interimEl || null);
+    }
+    textEl.textContent = transcript;
+  }
+
   function showInterim(text) {
+    saveTranscript(text);
     if (!text) { removeInterim(); return; }
     removePlaceholder();
     if (!interimEl) {
-      interimEl = document.createElement('div');
-      interimEl.className = 'transcript__segment transcript__interim';
-      interimEl.innerHTML =
-        '<span class="transcript__time" id="iTime"></span>' +
-        '<span class="transcript__text transcript__text--interim" id="iText"></span>';
+      interimEl = document.createElement('span');
+      interimEl.className = 'transcript__text--interim';
       dom.transcriptBody.appendChild(interimEl);
     }
-    const iTime = document.getElementById('iTime');
-    const iText = document.getElementById('iText');
-    if (iTime) iTime.textContent = ts();
-    if (iText) iText.textContent = text;
+    interimEl.textContent = joinText(transcript, text).slice(transcript.length);
     dom.transcriptBody.scrollTop = dom.transcriptBody.scrollHeight;
   }
 
@@ -177,20 +190,10 @@
     text = (text || '').trim();
     if (!text) return;
     removePlaceholder();
-    transcript.push({ time: ts(), text });
-
-    const seg = document.createElement('div');
-    seg.className = 'transcript__segment';
-    seg.innerHTML =
-      `<span class="transcript__time">${ts()}</span>` +
-      `<span class="transcript__text is-new"></span>`;
-    seg.lastElementChild.textContent = text;
-    dom.transcriptBody.appendChild(seg);
+    transcript = joinText(transcript, text);
+    renderTranscript();
+    saveTranscript();
     dom.transcriptBody.scrollTop = dom.transcriptBody.scrollHeight;
-    setTimeout(() => {
-      const el = seg.querySelector('.is-new');
-      if (el) el.classList.remove('is-new');
-    }, 2500);
   }
 
   async function loadModel(name) {
@@ -307,7 +310,6 @@
       recording = true;
       dom.btnLabel.textContent = 'Stop';
       dom.recordBtn.classList.add('is-recording');
-      startTimer();
       startVisualizer(mediaStream);
       setStatus('Listening…');
     } catch (error) {
@@ -346,7 +348,6 @@
     if (mediaStream) { mediaStream.getTracks().forEach(track => track.stop()); mediaStream = null; }
     stopVisualizer();
     if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
-    stopTimer();
     dom.btnLabel.textContent = 'Start';
     dom.recordBtn.classList.remove('is-recording');
     setStatus('');
@@ -359,7 +360,7 @@
   }
 
   // ---- Transcript actions ----
-  const getText = () => transcript.map(t => `[${t.time}] ${t.text}`).join('\n');
+  const getText = () => transcript;
 
   function copyTranscript() {
     if (!transcript.length) { showToast('Nothing to copy'); return; }
@@ -376,7 +377,8 @@
     showToast('Downloaded');
   }
   function clearTranscript() {
-    transcript.length = 0; interimEl = null; partial = '';
+    transcript = ''; interimEl = null; partial = '';
+    saveTranscript();
     dom.transcriptBody.innerHTML = '<p class="transcript__placeholder">Press "Start" and begin speaking</p>';
     showToast('Cleared');
   }
@@ -409,3 +411,4 @@
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
+
