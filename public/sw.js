@@ -1,4 +1,4 @@
-const CACHE = 'vt-v4';
+const CACHE = 'vt-v5';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon-192.svg'];
 
 self.addEventListener('install', (e) => {

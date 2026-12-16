@@ -63,7 +63,7 @@ body {
 
 @keyframes fadeSlideUp {
   from { opacity: 0; transform: translateY(24px); }
-  to   { opacity: 1; transform: translateY(0); }
+  to   { opacity: 1; transform: none; }
 }
 
 /* --- Header --- */
@@ -218,7 +218,8 @@ body {
 
 .control__status {
   font-size: .75rem;
-  color: var(--accent);
+  color: var(--text-dim);
+  text-align: center;
   min-height: 1.1rem;
   letter-spacing: .02em;
   transition: opacity .3s;
@@ -305,6 +306,7 @@ body {
 
 .transcript__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: .4rem;
 }
 
@@ -340,6 +342,7 @@ body {
 
 .transcript__body {
   flex: 1;
+  overflow-wrap: anywhere;
   overflow-y: auto;
   max-height: 50vh;
   line-height: 1.8;
@@ -424,6 +427,8 @@ body {
 
 .diag-panel {
   background: #0a0a0f;
+  color: #e4e4ec;
+  overflow-wrap: anywhere;
   border: 1px solid #2a2a35;
   border-radius: 8px;
   padding: .6rem;
@@ -442,10 +447,10 @@ body {
 .footer {
   display: flex;
   justify-content: center;
+  text-align: center;
   gap: .5rem;
   font-size: .65rem;
   color: var(--text-dim);
-  opacity: .5;
 }
 
 .footer__sep { opacity: .3; }
@@ -453,6 +458,7 @@ body {
 /* --- Overlay --- */
 .overlay {
   position: fixed; inset: 0;
+  visibility: hidden;
   background: rgba(0,0,0,.7);
   backdrop-filter: blur(6px);
   display: flex;
@@ -464,7 +470,7 @@ body {
   transition: opacity var(--tr);
 }
 
-.overlay.is-visible { opacity: 1; pointer-events: auto; }
+.overlay.is-visible { visibility: visible; opacity: 1; pointer-events: auto; }
 
 .overlay__box {
   background: var(--surface);
@@ -500,6 +506,9 @@ body {
 /* --- Toast --- */
 .toast {
   position: fixed;
+  width: max-content;
+  max-width: calc(100% - 2rem);
+  text-align: center;
   bottom: 2rem;
   left: 50%;
   transform: translateX(-50%) translateY(20px);
@@ -531,5 +540,12 @@ body {
   .app { gap: 1.2rem; }
   .header { flex-direction: column; gap: .6rem; align-items: flex-start; }
   .control__btn { padding: .85rem 1.8rem; }
+  .transcript { padding: 1rem; }
+  .transcript__actions { width: 100%; }
+  .transcript__actions .action-btn {
+    flex: 1 0 auto;
+    flex-direction: column;
+    padding: .45rem .25rem;
+  }
   .footer { display: none; }
 }

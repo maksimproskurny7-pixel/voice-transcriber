@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#0e0e12">
-  <meta name="description" content="Real-time voice transcription in browser">
+  <meta name="description" content="Говорите в микрофон, и текст сразу появится на экране. Расшифровку можно скопировать или скачать.">
   <link rel="icon" href="icon-192.svg">
   <link rel="manifest" href="manifest.json">
-  <title>Voice Transcriber</title>
+  <title>Речь в текст</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -15,21 +15,21 @@
 
     <!-- Header -->
     <header class="header">
-      <h1 class="header__title">Voice Transcriber</h1>
+      <h1 class="header__title">Речь в текст</h1>
       <div class="header__controls">
-        <select id="langSelect" class="select" aria-label="Recognition language">
-          <option value="ru-RU">Russian</option>
-          <option value="en-US">English</option>
-          <option value="de-DE">Deutsch</option>
-          <option value="fr-FR">French</option>
-          <option value="es-ES">Spanish</option>
-          <option value="kk-KZ">Kazakh</option>
-          <option value="uk-UA">Ukrainian</option>
-          <option value="zh-CN">Chinese</option>
-          <option value="ja-JP">Japanese</option>
-          <option value="ar-SA">Arabic</option>
+        <select id="langSelect" class="select" aria-label="Язык речи" title="Язык речи">
+          <option value="ru-RU">Русский</option>
+          <option value="en-US">Английский</option>
+          <option value="de-DE">Немецкий</option>
+          <option value="fr-FR">Французский</option>
+          <option value="es-ES">Испанский</option>
+          <option value="kk-KZ">Казахский</option>
+          <option value="uk-UA">Украинский</option>
+          <option value="zh-CN">Китайский</option>
+          <option value="ja-JP">Японский</option>
+          <option value="ar-SA">Арабский</option>
         </select>
-        <button class="icon-btn" id="themeToggle" aria-label="Toggle theme" tabindex="0">
+        <button class="icon-btn" id="themeToggle" aria-label="Сменить тему" tabindex="0">
           <svg id="themeIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="5"/>
             <line x1="12" y1="1" x2="12" y2="3"/>
@@ -52,9 +52,9 @@
 
     <!-- Main Control -->
     <section class="control">
-      <button id="recordBtn" class="control__btn" aria-label="Start or stop recording" tabindex="0">
+      <button id="recordBtn" class="control__btn" tabindex="0">
         <span class="control__indicator" id="indicator"></span>
-        <span class="control__label" id="btnLabel">Start</span>
+        <span class="control__label" id="btnLabel">Начать запись</span>
       </button>
       <div class="control__status" id="statusText" role="status"></div>
     </section>
@@ -62,43 +62,43 @@
     <!-- Transcript Output -->
     <section class="transcript" id="transcriptSection">
       <div class="transcript__header">
-        <h2 class="transcript__heading">Transcript</h2>
+        <h2 class="transcript__heading">Расшифровка</h2>
         <div class="transcript__actions">
-          <button class="action-btn" id="copyBtn" aria-label="Copy transcript" tabindex="0">
+          <button class="action-btn" id="copyBtn" aria-label="Копировать текст" tabindex="0">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
               <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
             </svg>
-            <span>Copy</span>
+            <span>Копировать</span>
           </button>
-          <button class="action-btn" id="downloadBtn" aria-label="Download transcript" tabindex="0">
+          <button class="action-btn" id="downloadBtn" aria-label="Скачать текст" tabindex="0">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
-            <span>Download</span>
+            <span>Скачать</span>
           </button>
-          <button class="action-btn action-btn--danger" id="clearBtn" aria-label="Clear transcript" tabindex="0">
+          <button class="action-btn action-btn--danger" id="clearBtn" aria-label="Очистить текст" tabindex="0">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="3 6 5 6 21 6"/>
               <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/>
               <path d="M10 11v6M14 11v6"/>
             </svg>
-            <span>Clear</span>
+            <span>Очистить</span>
           </button>
         </div>
       </div>
       <div class="transcript__body" id="transcriptBody" role="log" aria-live="polite">
         <p class="transcript__placeholder" id="placeholder">
-          Press "Start" and begin speaking
+          Нажмите «Начать запись» и говорите.
         </p>
       </div>
     </section>
 
     <!-- Debug panel -->
     <div class="diag-wrap">
-      <button class="action-btn" id="diagToggle">Debug</button>
+      <button class="action-btn" id="diagToggle" aria-controls="diagPanel" aria-expanded="false">Диагностика</button>
       <div class="diag-panel" id="diagPanel" style="display:none">
         <div class="diag-log" id="diagLog"></div>
       </div>
@@ -109,16 +109,16 @@
     <div class="browser-badge" id="browserBadge" style="display:none"></div>
 
     <footer class="footer">
-      <span class="footer__hint">Space = record / stop</span>
+      <span class="footer__hint">Пробел — начать или остановить запись</span>
       <span class="footer__sep">|</span>
-      <span class="footer__hint">Ctrl+S = download</span>
+      <span class="footer__hint"><span id="saveShortcut">Ctrl+S</span> — скачать текст</span>
     </footer>
 
     <!-- Error Overlay -->
     <div class="overlay" id="errorOverlay" role="alert" aria-hidden="true">
       <div class="overlay__box">
         <p class="overlay__text" id="errorText"></p>
-        <button class="overlay__close" id="errorClose" tabindex="0">Close</button>
+        <button class="overlay__close" id="errorClose" tabindex="0">Закрыть</button>
       </div>
     </div>
 

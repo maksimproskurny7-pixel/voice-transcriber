@@ -1,11 +1,12 @@
 {
-  "name": "Voice Transcriber",
-  "short_name": "VoiceTr",
+  "name": "Речь в текст",
+  "lang": "ru",
+  "short_name": "Речь в текст",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0e0e12",
   "theme_color": "#6c5ce7",
-  "description": "Real-time voice transcription in browser",
+  "description": "Распознавание речи в реальном времени прямо в браузере.",
   "icons": [
     {
       "src": "icon-192.svg",
