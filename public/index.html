@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru-RU">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -15,34 +15,20 @@
 
     <!-- Header -->
     <header class="header">
-      <h1 class="header__title" data-label="title">Речь в текст</h1>
-      <div class="header__controls">
-        <select id="langSelect" class="select" aria-label="Язык интерфейса и речи" title="Язык интерфейса и речи" autocomplete="off">
-          <option value="ru-RU">Русский</option>
-          <option value="en-US">Английский</option>
-          <option value="de-DE">Немецкий</option>
-          <option value="fr-FR">Французский</option>
-          <option value="es-ES">Испанский</option>
-          <option value="kk-KZ">Казахский</option>
-          <option value="uk-UA">Украинский</option>
-          <option value="zh-CN">Китайский</option>
-          <option value="ja-JP">Японский</option>
-          <option value="ar-SA">Арабский</option>
-        </select>
-        <button class="icon-btn" id="themeToggle" aria-label="Сменить тему" tabindex="0">
-          <svg id="themeIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="5"/>
-            <line x1="12" y1="1" x2="12" y2="3"/>
-            <line x1="12" y1="21" x2="12" y2="23"/>
-            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
-            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
-            <line x1="1" y1="12" x2="3" y2="12"/>
-            <line x1="21" y1="12" x2="23" y2="12"/>
-            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
-            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
-          </svg>
-        </button>
-      </div>
+      <h1 class="header__title">Речь в текст</h1>
+      <button class="icon-btn" id="themeToggle" aria-label="Сменить тему" tabindex="0">
+        <svg id="themeIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="5"/>
+          <line x1="12" y1="1" x2="12" y2="3"/>
+          <line x1="12" y1="21" x2="12" y2="23"/>
+          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
+          <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+          <line x1="1" y1="12" x2="3" y2="12"/>
+          <line x1="21" y1="12" x2="23" y2="12"/>
+          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
+          <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+        </svg>
+      </button>
     </header>
 
     <!-- Waveform Visualizer -->
@@ -62,14 +48,14 @@
     <!-- Transcript Output -->
     <section class="transcript" id="transcriptSection">
       <div class="transcript__header">
-        <h2 data-label="transcript" class="transcript__heading" id="transcriptTitle">Расшифровка</h2>
+        <h2 class="transcript__heading" id="transcriptTitle">Расшифровка</h2>
         <div class="transcript__actions">
           <button class="action-btn" id="copyBtn" aria-controls="transcriptBody" tabindex="0">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
               <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
             </svg>
-            <span data-label="copy">Копировать</span>
+            <span>Копировать</span>
           </button>
           <button class="action-btn" id="downloadBtn" aria-controls="transcriptBody" tabindex="0">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -77,7 +63,7 @@
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
-            <span data-label="download">Скачать</span>
+            <span>Скачать</span>
           </button>
           <button class="action-btn action-btn--danger" id="clearBtn" aria-controls="transcriptBody" tabindex="0">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -85,7 +71,7 @@
               <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/>
               <path d="M10 11v6M14 11v6"/>
             </svg>
-            <span data-label="clear">Очистить</span>
+            <span>Очистить</span>
           </button>
         </div>
       </div>
@@ -109,16 +95,16 @@
     <div class="browser-badge" id="browserBadge" style="display:none"></div>
 
     <footer class="footer">
-      <span class="footer__hint" data-label="spaceHint">Пробел — начать или остановить запись</span>
+      <span class="footer__hint">Пробел — начать или остановить запись</span>
       <span class="footer__sep">|</span>
-      <span class="footer__hint"><bdi id="saveShortcut" dir="ltr">Ctrl+S</bdi> — <span data-label="saveHint">скачать текст</span></span>
+      <span class="footer__hint"><bdi id="saveShortcut" dir="ltr">Ctrl+S</bdi> — <span>скачать текст</span></span>
     </footer>
 
     <!-- Error Overlay -->
     <div class="overlay" id="errorOverlay" role="alert" aria-hidden="true">
       <div class="overlay__box">
         <p class="overlay__text" id="errorText"></p>
-        <button class="overlay__close" id="errorClose" data-label="close" tabindex="0">Закрыть</button>
+        <button class="overlay__close" id="errorClose" tabindex="0">Закрыть</button>
       </div>
     </div>
 

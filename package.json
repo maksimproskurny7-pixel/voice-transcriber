@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "node scripts/build-manifests.mjs && python3 scripts/build_models.py"
+    "build": "python3 scripts/build_models.py"
   },
   "dependencies": {
     "vosk-browser": "0.0.8"

@@ -1,9 +1,8 @@
-"""Package the official Vosk models in the archive layout used by vosk-browser."""
+"""Package the Russian Vosk model in the archive layout used by vosk-browser."""
 import json
 import shutil
 import tarfile
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from urllib.request import urlopen
 from zipfile import ZipFile
@@ -58,6 +57,5 @@ def prepare(name):
 if __name__ == "__main__":
     shutil.copyfile("node_modules/vosk-browser/dist/vosk.js", PUBLIC / "vosk.js")
     (PUBLIC / "models").mkdir(exist_ok=True)
-    names = json.loads((PUBLIC / "speech-models.json").read_text())
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        list(pool.map(prepare, names.values()))
+    models = json.loads((PUBLIC / "speech-models.json").read_text())
+    prepare(models["ru"])

@@ -1,12 +1,12 @@
 {
   "name": "Речь в текст",
-  "lang": "ru",
+  "lang": "ru-RU",
   "short_name": "Речь в текст",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0e0e12",
   "theme_color": "#6c5ce7",
-  "description": "Распознавание речи в реальном времени прямо в браузере.",
+  "description": "Говорите в микрофон, и текст сразу появится на экране. Расшифровку можно скопировать или скачать.",
   "icons": [
     {
       "src": "icon-192.svg",
@@ -18,5 +18,7 @@
       "sizes": "512x512",
       "type": "image/svg+xml"
     }
-  ]
+  ],
+  "id": "/",
+  "dir": "ltr"
 }

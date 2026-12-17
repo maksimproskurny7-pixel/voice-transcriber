@@ -1,5 +1,5 @@
-const CACHE = 'vt-v6';
-const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/locales.mjs', '/speech-models.json', '/manifest.json', '/icon-192.svg'];
+const CACHE = 'vt-v7';
+const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/speech-models.json', '/manifest.json', '/icon-192.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));

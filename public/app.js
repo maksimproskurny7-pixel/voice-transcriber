@@ -1,7 +1,51 @@
-import { locales } from './locales.mjs';
-
 (() => {
   'use strict';
+
+  const SPEECH_LOCALE = 'ru-RU';
+  const labels = {
+    start: 'Начать запись',
+    stop: 'Остановить запись',
+    transcript: 'Расшифровка',
+    diagnostics: 'Диагностика',
+    hideDiagnostics: 'Скрыть диагностику',
+    light: 'Включить светлую тему',
+    dark: 'Включить тёмную тему',
+    browser: 'Браузер',
+    speech: 'Встроенное распознавание речи',
+    available: 'доступно',
+    unavailable: 'недоступно',
+    protocol: 'Протокол',
+    status: 'Состояние',
+    stopped: 'Запись остановлена',
+    visualizer: 'Визуализация звука',
+    noWave: 'Не удалось показать уровень звука',
+    fallback: 'Используем встроенное распознавание речи',
+    requestMic: 'Запрашиваем доступ к микрофону…',
+    loading: 'Загружаем модель для распознавания русской речи… В первый раз это может занять минуту.',
+    listening: 'Слушаем…',
+    noStorage: 'Не удалось сохранить текст в браузере',
+    nothingCopy: 'Пока нечего копировать',
+    clipboard: 'Буфер обмена недоступен. Выделите текст и скопируйте его вручную.',
+    copied: 'Текст скопирован',
+    copyFailed: 'Не удалось скопировать текст',
+    nothingDownload: 'Пока нечего скачивать',
+    downloading: 'Скачивание началось',
+    cleared: 'Текст очищен',
+    denied: 'Разрешите сайту доступ к микрофону в настройках браузера и попробуйте снова.',
+    noMic: 'Микрофон не найден. Подключите микрофон и попробуйте снова.',
+    micBusy: 'Не удалось включить микрофон. Проверьте, какой микрофон выбран и не занят ли он другим приложением.',
+    blocked: 'Браузер заблокировал службу распознавания речи. Проверьте настройки браузера.',
+    unsupported: 'Браузер не поддерживает распознавание русской речи. Попробуйте открыть сайт в другом браузере.',
+    network: 'Нет связи со службой распознавания речи. Проверьте подключение к интернету и попробуйте снова.',
+    aborted: 'Распознавание прервано. Начните запись ещё раз.',
+    failed: 'Не удалось распознать речь. Попробуйте начать запись ещё раз.',
+    engineFailed: 'Не удалось загрузить модуль распознавания речи. Проверьте подключение к интернету.',
+    timeout: 'Время ожидания загрузки языковой модели истекло. Попробуйте снова.',
+    modelFailed: 'Не удалось загрузить языковую модель. Проверьте подключение к интернету и попробуйте снова.',
+    https: 'Для доступа к микрофону откройте сайт по HTTPS в браузере с поддержкой записи звука.',
+    noAudio: 'Браузер не поддерживает обработку звука. Обновите его или откройте сайт в другом браузере.',
+    audioFailed: 'Не удалось получить звук. Проверьте выбранный микрофон и попробуйте снова.',
+  };
 
   // ---- Speech API detection ----
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -11,7 +55,6 @@ import { locales } from './locales.mjs';
   const dom = {
     recordBtn:      $('recordBtn'),
     btnLabel:       $('btnLabel'),
-    langSelect:     $('langSelect'),
     themeToggle:    $('themeToggle'),
     visualizer:     $('visualizerSection'),
     canvas:         $('waveformCanvas'),
@@ -32,56 +75,13 @@ import { locales } from './locales.mjs';
 
   let mediaStream, audioCtx, analyser, animFrameId, interimEl;
   let recording = false;
-  let recognizer, processor, model, modelName, nativeRecognition;
+  let recognizer, processor, model, nativeRecognition;
   let partial = '';
   let transcript = '';
   const transcriptKey = 'vt-transcript-v1';
   let storageWarningShown = false;
-  let models;
+  let toastTimer;
 
-  // The selected speech locale is also the UI locale, including the native fallback.
-  const languageKey = 'vt-language';
-  const diagnostics = [];
-  let language = 'ru-RU';
-  let labels = locales[language];
-  let statusKey, toastKey, errorKey, toastTimer;
-
-  function selectLanguage(tag) {
-    language = Object.prototype.hasOwnProperty.call(locales, tag) ? tag : 'ru-RU';
-    labels = locales[language];
-    dom.langSelect.value = language;
-    document.documentElement.lang = language;
-    document.documentElement.dir = language === 'ar-SA' ? 'rtl' : 'ltr';
-    document.title = labels.title;
-    document.querySelector('meta[name="description"]').content = labels.description;
-    document.querySelector('link[rel="manifest"]').href = '/manifest.' + language + '.json';
-    document.querySelectorAll('[data-label]').forEach(el => {
-      el.textContent = labels[el.dataset.label];
-    });
-    dom.langSelect.title = labels.language;
-    dom.langSelect.setAttribute('aria-label', labels.language);
-    // Keep an endonym visible so users can always find their way back.
-    const names = typeof Intl.DisplayNames === 'function'
-      ? new Intl.DisplayNames([language], { type: 'language' }) : null;
-    for (const option of dom.langSelect.options) {
-      const native = locales[option.value].native;
-      const name = names?.of(option.value.split('-')[0]);
-      const sameName = !name || name.toLocaleLowerCase(language) === native.toLocaleLowerCase(language);
-      option.textContent = option.value === language || sameName ? native : native + ' (' + name + ')';
-      option.dir = 'auto';
-    }
-    dom.placeholder.textContent = labels.placeholder;
-    dom.btnLabel.textContent = recording ? labels.stop : labels.start;
-    dom.diagToggle.textContent = dom.diagPanel.hidden ? labels.diagnostics : labels.hideDiagnostics;
-    applyTheme(document.documentElement.getAttribute('data-theme') || 'dark');
-    if (statusKey) dom.statusText.textContent = labels[statusKey];
-    if (toastKey) dom.toast.textContent = labels[toastKey];
-    if (errorKey) dom.errorText.textContent = labels[errorKey];
-    dom.diagLog.replaceChildren();
-    diagnostics.forEach(renderDiagnostic);
-  }
-
-  // Keep message keys instead of stale translated text when switching languages.
   class UserError extends Error {}
 
   function recognitionError(error) {
@@ -105,20 +105,19 @@ import { locales } from './locales.mjs';
   }
 
   // ---- Init ----
-  let savedLanguage, savedTheme;
+  let savedTheme;
   try {
-    savedLanguage = localStorage.getItem(languageKey);
     savedTheme = localStorage.getItem('vt-theme');
+    localStorage.removeItem('vt-language');
   } catch {}
-  if (savedTheme === 'light') document.documentElement.setAttribute('data-theme', 'light');
-  selectLanguage(savedLanguage);
+  applyTheme(savedTheme === 'light' ? 'light' : 'dark');
   restoreTranscript();
   if (/Mac|iPhone|iPad/.test(navigator.platform)) $('saveShortcut').textContent = '⌘S';
   diag('browser', null, navigator.userAgent.slice(0, 80));
   diag('speech', SR ? 'available' : 'unavailable');
   diag('protocol', null, location.protocol.slice(0, -1).toUpperCase());
 
-  function renderDiagnostic({ label, key, value }) {
+  function diag(label, key, value) {
     const row = document.createElement('div');
     row.className = 'diag__row';
     row.textContent = labels[label] + ': ';
@@ -127,12 +126,6 @@ import { locales } from './locales.mjs';
     row.appendChild(detail);
     dom.diagLog.appendChild(row);
     dom.diagPanel.scrollTop = dom.diagPanel.scrollHeight;
-  }
-
-  function diag(label, key, value) {
-    const entry = { label, key, value };
-    diagnostics.push(entry);
-    renderDiagnostic(entry);
   }
 
   function applyTheme(theme) {
@@ -148,13 +141,11 @@ import { locales } from './locales.mjs';
   }
 
   function setStatus(key) {
-    statusKey = key;
     dom.statusText.textContent = key ? labels[key] : '';
     diag('status', key || 'stopped');
   }
 
   function showToast(key) {
-    toastKey = key;
     dom.toast.textContent = labels[key];
     dom.toast.classList.add('is-visible');
     clearTimeout(toastTimer);
@@ -162,7 +153,6 @@ import { locales } from './locales.mjs';
   }
 
   function showError(key) {
-    errorKey = key;
     dom.errorText.textContent = labels[key];
     dom.errorOverlay.classList.add('is-visible');
     dom.errorOverlay.setAttribute('aria-hidden', 'false');
@@ -215,16 +205,10 @@ import { locales } from './locales.mjs';
     dom.placeholder.remove();
   }
 
-  function phrase(text) {
-    const value = (text || '').trim();
-    // Some recognizers emit a space between every Chinese or Japanese token.
-    if (!/^(zh|ja)-/.test(language)) return value;
-    return value.replace(/([\u3040-\u30ff\u3400-\u9fff])\s+(?=[\u3040-\u30ff\u3400-\u9fff。！？、，])/gu, '$1');
-  }
-
   function joinText(base, addition) {
     addition = (addition || '').trim();
     if (!base || !addition) return base || addition;
+    // Old saved transcripts can include text written without spaces.
     const connected = /[\u3040-\u30ff\u3400-\u9fff。！？、，]$/u.test(base)
       && /^[\u3040-\u30ff\u3400-\u9fff]/u.test(addition);
     const separator = connected || /^[,.!?;:，。！？；：、؟،؛]/u.test(addition) ? '' : ' ';
@@ -281,7 +265,7 @@ import { locales } from './locales.mjs';
 
   function commitPhrase(text) {
     removeInterim();
-    text = phrase(text);
+    text = (text || '').trim();
     if (!text) return;
     removePlaceholder();
     transcript = joinText(transcript, text);
@@ -290,11 +274,13 @@ import { locales } from './locales.mjs';
     dom.transcriptBody.scrollTop = dom.transcriptBody.scrollHeight;
   }
 
-  async function loadModel(name) {
-    if (model && modelName === name) return;
-    if (model) model.terminate();
-    model = null;
+  async function loadModel() {
+    if (model) return;
     setStatus('loading');
+    const response = await fetch('/speech-models.json');
+    if (!response.ok) throw new UserError('modelFailed');
+    const { ru: name } = await response.json();
+    if (!name) throw new UserError('modelFailed');
     if (!window.Vosk) {
       await new Promise((resolve, reject) => {
         const script = document.createElement('script');
@@ -319,13 +305,11 @@ import { locales } from './locales.mjs';
       throw error;
     } finally { clearTimeout(timer); }
     model = candidate;
-    modelName = name;
   }
 
-  function startNative(language) {
-    if (!SR) throw new UserError('needNative');
+  function startNative() {
     const engine = nativeRecognition = new SR();
-    engine.lang = language;
+    engine.lang = SPEECH_LOCALE;
     engine.interimResults = true;
     engine.continuous = true;
     engine.onresult = event => {
@@ -333,7 +317,7 @@ import { locales } from './locales.mjs';
       // Rebuild pending words, but never append a previously finalized phrase twice.
       for (let i = 0; i < event.results.length; i++) {
         const result = event.results[i];
-        if (!result.isFinal) partial = joinText(partial, phrase(result[0].transcript));
+        if (!result.isFinal) partial = joinText(partial, result[0].transcript);
         else if (i >= event.resultIndex) commitPhrase(result[0].transcript);
       }
       showInterim(partial);
@@ -355,7 +339,7 @@ import { locales } from './locales.mjs';
   }
 
   async function startRecording() {
-    dom.recordBtn.disabled = dom.langSelect.disabled = true;
+    dom.recordBtn.disabled = true;
     hideError();
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new UserError('https');
@@ -371,36 +355,21 @@ import { locales } from './locales.mjs';
           timer = setTimeout(() => reject(new UserError('audioFailed')), 12000);
         })]);
       } finally { clearTimeout(timer); }
-      if (!models && language !== 'ar-SA') {
-        try {
-          const response = await fetch('/speech-models.json');
-          if (!response.ok) throw new Error(response.status);
-          models = await response.json();
-        } catch (error) {
-          console.warn(labels.listFailed, error);
-          if (!SR) throw new UserError('listFailed');
-          diag('speech', 'listFailed');
-          diag('speech', 'fallback');
-        }
-      }
-      const name = models?.[language.split('-')[0]];
-      let local = false;
-      if (name) {
-        try { await loadModel(name); local = true; }
-        catch (error) {
-          console.warn(labels.modelFailed, error);
-          const message = error instanceof UserError ? error.message : 'modelFailed';
-          diag('speech', message);
-          if (!SR) throw new UserError(message);
-          diag('speech', 'fallback');
-        }
+      try {
+        await loadModel();
+      } catch (error) {
+        console.warn(labels.modelFailed, error);
+        const message = error instanceof UserError ? error.message : 'modelFailed';
+        diag('speech', message);
+        if (!SR) throw new UserError(message);
+        diag('speech', 'fallback');
       }
       partial = '';
-      if (local) {
+      if (model) {
         const engine = recognizer = new model.KaldiRecognizer(audioCtx.sampleRate);
         engine.on('partialresult', message => {
           if (recognizer !== engine) return;
-          partial = phrase(message.result.partial);
+          partial = (message.result.partial || '').trim();
           showInterim(partial);
         });
         engine.on('result', message => {
@@ -421,7 +390,7 @@ import { locales } from './locales.mjs';
         source.connect(processor);
         processor.connect(audioCtx.destination);
       } else {
-        startNative(language);
+        startNative();
       }
       recording = true;
       dom.btnLabel.textContent = labels.stop;
@@ -439,7 +408,7 @@ import { locales } from './locales.mjs';
     if (processor) { processor.disconnect(); processor.onaudioprocess = null; processor = null; }
     if (recognizer) {
       const engine = recognizer;
-      dom.recordBtn.disabled = dom.langSelect.disabled = true;
+      dom.recordBtn.disabled = true;
       const finish = () => {
         if (recognizer !== engine) return;
         recognizer = null;
@@ -447,7 +416,7 @@ import { locales } from './locales.mjs';
         engine.remove();
         if (partial) commitPhrase(partial);
         partial = '';
-        dom.recordBtn.disabled = dom.langSelect.disabled = false;
+        dom.recordBtn.disabled = false;
       };
       const timeout = setTimeout(finish, 2000);
       engine.addEventListener('result', finish, { once: true });
@@ -455,7 +424,6 @@ import { locales } from './locales.mjs';
     } else {
       if (partial) commitPhrase(partial);
       partial = '';
-      dom.langSelect.disabled = false;
     }
     if (nativeRecognition) {
       nativeRecognition.onend = nativeRecognition.onresult = nativeRecognition.onerror = null;
@@ -487,9 +455,8 @@ import { locales } from './locales.mjs';
   function downloadTranscript() {
     if (!getText()) { showToast('nothingDownload'); return; }
     const now = new Date();
-    const date = now.toLocaleDateString(language, { calendar: 'gregory' })
-      .replace(/[\u200e\u200f]/g, '').replace(/[\\/]/g, '-');
-    const time = now.toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit', hour12: false }).replace(/:/g, '-');
+    const date = now.toLocaleDateString(SPEECH_LOCALE);
+    const time = now.toLocaleTimeString(SPEECH_LOCALE, { hour: '2-digit', minute: '2-digit', hour12: false }).replace(/:/g, '-');
     const url = URL.createObjectURL(new Blob([getText()], { type: 'text/plain;charset=utf-8' }));
     Object.assign(document.createElement('a'), {
       href: url, download: `${labels.transcript}_${date}_${time}.txt`
@@ -527,15 +494,6 @@ import { locales } from './locales.mjs';
     dom.diagPanel.hidden = !dom.diagPanel.hidden;
     dom.diagToggle.setAttribute('aria-expanded', String(!dom.diagPanel.hidden));
     dom.diagToggle.textContent = dom.diagPanel.hidden ? labels.diagnostics : labels.hideDiagnostics;
-  });
-
-  dom.langSelect.addEventListener('change', () => {
-    if (dom.langSelect.disabled) {
-      dom.langSelect.value = language;
-      return;
-    }
-    selectLanguage(dom.langSelect.value);
-    try { localStorage.setItem(languageKey, language); } catch {}
   });
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
