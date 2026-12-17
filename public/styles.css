@@ -69,6 +69,8 @@ body {
 /* --- Header --- */
 .header {
   display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
   justify-content: space-between;
   align-items: center;
 }
@@ -80,12 +82,14 @@ body {
 }
 
 .header__controls {
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: .6rem;
 }
 
 .select {
+  min-width: 0;
   font-family: var(--font);
   font-size: .8rem;
   padding: .4rem .8rem;
@@ -103,6 +107,7 @@ body {
 }
 
 .icon-btn {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -152,6 +157,7 @@ body {
 }
 
 .control__btn {
+  max-width: 100%;
   position: relative;
   display: flex;
   align-items: center;
@@ -189,6 +195,7 @@ body {
 .control__btn.is-recording:hover { background: #d44535; }
 
 .control__indicator {
+  flex: none;
   width: 12px; height: 12px;
   border-radius: 50%;
   background: rgba(255,255,255,.5);
@@ -196,6 +203,7 @@ body {
 }
 
 .control__btn.is-recording .control__indicator {
+  flex: none;
   background: #fff;
   animation: pulse 1s ease-in-out infinite;
 }
@@ -400,7 +408,7 @@ body {
 
 .transcript__text--interim::after {
   content: '|';
-  margin-left: 2px;
+  margin-inline-start: 2px;
   animation: blink .7s step-end infinite;
   color: var(--accent);
 }
@@ -439,7 +447,7 @@ body {
 
 .diag-log { display: flex; flex-direction: column; gap: .15rem; }
 
-.diag__row { font-size: .68rem; display: flex; gap: .4rem; }
+.diag__row { font-size: .68rem; }
 .diag__label { color: #6c5ce7; min-width: 90px; flex-shrink: 0; }
 .diag__val   { color: #aaa; word-break: break-all; }
 
@@ -453,6 +461,7 @@ body {
   color: var(--text-dim);
 }
 
+.footer__hint { overflow-wrap: anywhere; }
 .footer__sep { opacity: .3; }
 
 /* --- Overlay --- */
@@ -533,6 +542,10 @@ body {
 .transcript__body::-webkit-scrollbar { width: 4px; }
 .transcript__body::-webkit-scrollbar-track { background: transparent; }
 .transcript__body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+:lang(ar) .transcript__heading { letter-spacing: normal; }
+:lang(ar) .transcript__placeholder, :lang(ar) .transcript__text--interim { font-style: normal; }
+:lang(ar) .action-btn, :lang(ar) .control__status { font-size: .9rem; }
 
 /* --- Responsive --- */
 @media (max-width: 480px) {

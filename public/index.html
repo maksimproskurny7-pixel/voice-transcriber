@@ -15,9 +15,9 @@
 
     <!-- Header -->
     <header class="header">
-      <h1 class="header__title">Речь в текст</h1>
+      <h1 class="header__title" data-label="title">Речь в текст</h1>
       <div class="header__controls">
-        <select id="langSelect" class="select" aria-label="Язык речи" title="Язык речи">
+        <select id="langSelect" class="select" aria-label="Язык интерфейса и речи" title="Язык интерфейса и речи" autocomplete="off">
           <option value="ru-RU">Русский</option>
           <option value="en-US">Английский</option>
           <option value="de-DE">Немецкий</option>
@@ -62,36 +62,36 @@
     <!-- Transcript Output -->
     <section class="transcript" id="transcriptSection">
       <div class="transcript__header">
-        <h2 class="transcript__heading">Расшифровка</h2>
+        <h2 data-label="transcript" class="transcript__heading" id="transcriptTitle">Расшифровка</h2>
         <div class="transcript__actions">
-          <button class="action-btn" id="copyBtn" aria-label="Копировать текст" tabindex="0">
+          <button class="action-btn" id="copyBtn" aria-controls="transcriptBody" tabindex="0">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
               <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
             </svg>
-            <span>Копировать</span>
+            <span data-label="copy">Копировать</span>
           </button>
-          <button class="action-btn" id="downloadBtn" aria-label="Скачать текст" tabindex="0">
+          <button class="action-btn" id="downloadBtn" aria-controls="transcriptBody" tabindex="0">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
-            <span>Скачать</span>
+            <span data-label="download">Скачать</span>
           </button>
-          <button class="action-btn action-btn--danger" id="clearBtn" aria-label="Очистить текст" tabindex="0">
+          <button class="action-btn action-btn--danger" id="clearBtn" aria-controls="transcriptBody" tabindex="0">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="3 6 5 6 21 6"/>
               <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/>
               <path d="M10 11v6M14 11v6"/>
             </svg>
-            <span>Очистить</span>
+            <span data-label="clear">Очистить</span>
           </button>
         </div>
       </div>
-      <div class="transcript__body" id="transcriptBody" role="log" aria-live="polite">
+      <div class="transcript__body" id="transcriptBody" role="log" aria-labelledby="transcriptTitle" dir="auto" aria-live="polite">
         <p class="transcript__placeholder" id="placeholder">
-          Нажмите «Начать запись» и говорите.
+          Нажмите «Начать запись» и говорите по-русски.
         </p>
       </div>
     </section>
@@ -99,7 +99,7 @@
     <!-- Debug panel -->
     <div class="diag-wrap">
       <button class="action-btn" id="diagToggle" aria-controls="diagPanel" aria-expanded="false">Диагностика</button>
-      <div class="diag-panel" id="diagPanel" style="display:none">
+      <div class="diag-panel" id="diagPanel" hidden>
         <div class="diag-log" id="diagLog"></div>
       </div>
     </div>
@@ -109,16 +109,16 @@
     <div class="browser-badge" id="browserBadge" style="display:none"></div>
 
     <footer class="footer">
-      <span class="footer__hint">Пробел — начать или остановить запись</span>
+      <span class="footer__hint" data-label="spaceHint">Пробел — начать или остановить запись</span>
       <span class="footer__sep">|</span>
-      <span class="footer__hint"><span id="saveShortcut">Ctrl+S</span> — скачать текст</span>
+      <span class="footer__hint"><bdi id="saveShortcut" dir="ltr">Ctrl+S</bdi> — <span data-label="saveHint">скачать текст</span></span>
     </footer>
 
     <!-- Error Overlay -->
     <div class="overlay" id="errorOverlay" role="alert" aria-hidden="true">
       <div class="overlay__box">
         <p class="overlay__text" id="errorText"></p>
-        <button class="overlay__close" id="errorClose" tabindex="0">Закрыть</button>
+        <button class="overlay__close" id="errorClose" data-label="close" tabindex="0">Закрыть</button>
       </div>
     </div>
 
@@ -127,7 +127,7 @@
 
   </div>
 
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
 

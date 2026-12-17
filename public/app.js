@@ -1,3 +1,5 @@
+import { locales } from './locales.mjs';
+
 (() => {
   'use strict';
 
@@ -23,6 +25,7 @@
     clearBtn:       $('clearBtn'),
     toast:          $('toast'),
     statusText:     $('statusText'),
+    diagToggle:     $('diagToggle'),
     diagPanel:      $('diagPanel'),
     diagLog:        $('diagLog'),
   };
@@ -36,7 +39,49 @@
   let storageWarningShown = false;
   let models;
 
-  // Only messages created by the app should be shown verbatim.
+  // The selected speech locale is also the UI locale, including the native fallback.
+  const languageKey = 'vt-language';
+  const diagnostics = [];
+  let language = 'ru-RU';
+  let labels = locales[language];
+  let statusKey, toastKey, errorKey, toastTimer;
+
+  function selectLanguage(tag) {
+    language = Object.prototype.hasOwnProperty.call(locales, tag) ? tag : 'ru-RU';
+    labels = locales[language];
+    dom.langSelect.value = language;
+    document.documentElement.lang = language;
+    document.documentElement.dir = language === 'ar-SA' ? 'rtl' : 'ltr';
+    document.title = labels.title;
+    document.querySelector('meta[name="description"]').content = labels.description;
+    document.querySelector('link[rel="manifest"]').href = '/manifest.' + language + '.json';
+    document.querySelectorAll('[data-label]').forEach(el => {
+      el.textContent = labels[el.dataset.label];
+    });
+    dom.langSelect.title = labels.language;
+    dom.langSelect.setAttribute('aria-label', labels.language);
+    // Keep an endonym visible so users can always find their way back.
+    const names = typeof Intl.DisplayNames === 'function'
+      ? new Intl.DisplayNames([language], { type: 'language' }) : null;
+    for (const option of dom.langSelect.options) {
+      const native = locales[option.value].native;
+      const name = names?.of(option.value.split('-')[0]);
+      const sameName = !name || name.toLocaleLowerCase(language) === native.toLocaleLowerCase(language);
+      option.textContent = option.value === language || sameName ? native : native + ' (' + name + ')';
+      option.dir = 'auto';
+    }
+    dom.placeholder.textContent = labels.placeholder;
+    dom.btnLabel.textContent = recording ? labels.stop : labels.start;
+    dom.diagToggle.textContent = dom.diagPanel.hidden ? labels.diagnostics : labels.hideDiagnostics;
+    applyTheme(document.documentElement.getAttribute('data-theme') || 'dark');
+    if (statusKey) dom.statusText.textContent = labels[statusKey];
+    if (toastKey) dom.toast.textContent = labels[toastKey];
+    if (errorKey) dom.errorText.textContent = labels[errorKey];
+    dom.diagLog.replaceChildren();
+    diagnostics.forEach(renderDiagnostic);
+  }
+
+  // Keep message keys instead of stale translated text when switching languages.
   class UserError extends Error {}
 
   function recognitionError(error) {
@@ -44,59 +89,57 @@
     switch (typeof error === 'string' ? error : error?.name) {
       case 'not-allowed':
       case 'NotAllowedError':
-      case 'SecurityError':
-        return 'Разрешите сайту доступ к микрофону в настройках браузера и попробуйте снова.';
-      case 'NotFoundError':
-        return 'Микрофон не найден. Подключите микрофон и попробуйте снова.';
+      case 'SecurityError': return 'denied';
+      case 'NotFoundError': return 'noMic';
       case 'audio-capture':
       case 'NotReadableError':
-      case 'OverconstrainedError':
-        return 'Не удалось включить микрофон. Проверьте, какой микрофон выбран и не занят ли он другим приложением.';
-      case 'service-not-allowed':
-        return 'Браузер заблокировал службу распознавания речи. Проверьте настройки браузера.';
-      case 'language-not-supported':
-        return 'Браузер не поддерживает распознавание на этом языке. Выберите другой язык речи.';
+      case 'OverconstrainedError': return 'micBusy';
+      case 'service-not-allowed': return 'blocked';
+      case 'language-not-supported': return 'unsupported';
       case 'network':
-      case 'NetworkError':
-        return 'Нет связи со службой распознавания речи. Проверьте подключение к интернету и попробуйте снова.';
+      case 'NetworkError': return 'network';
       case 'aborted':
-      case 'AbortError':
-        return 'Распознавание прервано. Начните запись ещё раз.';
-      default:
-        return 'Не удалось распознать речь. Попробуйте начать запись ещё раз.';
+      case 'AbortError': return 'aborted';
+      default: return 'failed';
     }
   }
 
   // ---- Init ----
-  initTheme();
+  let savedLanguage, savedTheme;
+  try {
+    savedLanguage = localStorage.getItem(languageKey);
+    savedTheme = localStorage.getItem('vt-theme');
+  } catch {}
+  if (savedTheme === 'light') document.documentElement.setAttribute('data-theme', 'light');
+  selectLanguage(savedLanguage);
   restoreTranscript();
   if (/Mac|iPhone|iPad/.test(navigator.platform)) $('saveShortcut').textContent = '⌘S';
-  diag('Браузер', navigator.userAgent.slice(0, 80));
-  diag('Встроенное распознавание речи', SR ? 'доступно' : 'недоступно');
-  diag('Протокол', location.protocol.slice(0, -1).toUpperCase());
+  diag('browser', null, navigator.userAgent.slice(0, 80));
+  diag('speech', SR ? 'available' : 'unavailable');
+  diag('protocol', null, location.protocol.slice(0, -1).toUpperCase());
 
-  // ---- Diagnostic log (visible on page) ----
-  function diag(label, value) {
-    console.log(`[VT] ${label}: ${value}`);
-    if (!dom.diagLog) return;
+  function renderDiagnostic({ label, key, value }) {
     const row = document.createElement('div');
     row.className = 'diag__row';
-    row.textContent = label + ': ' + value;
+    row.textContent = labels[label] + ': ';
+    const detail = document.createElement('bdi');
+    detail.textContent = key ? labels[key] : value;
+    row.appendChild(detail);
     dom.diagLog.appendChild(row);
-    dom.diagLog.scrollTop = dom.diagLog.scrollHeight;
+    dom.diagPanel.scrollTop = dom.diagPanel.scrollHeight;
   }
 
-  // ---- Theme ----
+  function diag(label, key, value) {
+    const entry = { label, key, value };
+    diagnostics.push(entry);
+    renderDiagnostic(entry);
+  }
+
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
-    const label = theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему';
+    const label = theme === 'dark' ? labels.light : labels.dark;
     dom.themeToggle.title = label;
     dom.themeToggle.setAttribute('aria-label', label);
-  }
-  function initTheme() {
-    let theme;
-    try { theme = localStorage.getItem('vt-theme'); } catch {}
-    applyTheme(theme || 'dark');
   }
   function toggleTheme() {
     const t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
@@ -104,24 +147,23 @@
     try { localStorage.setItem('vt-theme', t); } catch {}
   }
 
-  // ---- Status line ----
-  function setStatus(msg) {
-    if (dom.statusText) dom.statusText.textContent = msg;
-    diag('Состояние', msg || 'Запись остановлена');
+  function setStatus(key) {
+    statusKey = key;
+    dom.statusText.textContent = key ? labels[key] : '';
+    diag('status', key || 'stopped');
   }
 
-  // ---- Toast ----
-  let toastTimer;
-  function showToast(msg) {
-    dom.toast.textContent = msg;
+  function showToast(key) {
+    toastKey = key;
+    dom.toast.textContent = labels[key];
     dom.toast.classList.add('is-visible');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => dom.toast.classList.remove('is-visible'), 2200);
   }
 
-  // ---- Error Overlay ----
-  function showError(msg) {
-    dom.errorText.textContent = msg;
+  function showError(key) {
+    errorKey = key;
+    dom.errorText.textContent = labels[key];
     dom.errorOverlay.classList.add('is-visible');
     dom.errorOverlay.setAttribute('aria-hidden', 'false');
   }
@@ -157,8 +199,8 @@
         });
       })();
     } catch (error) {
-      console.warn('Ошибка визуализации звука', error);
-      diag('Визуализация звука', 'Не удалось показать уровень звука');
+      console.warn(labels.noWave, error);
+      diag('visualizer', 'noWave');
     }
   }
   function stopVisualizer() {
@@ -173,20 +215,29 @@
     dom.placeholder.remove();
   }
 
+  function phrase(text) {
+    const value = (text || '').trim();
+    // Some recognizers emit a space between every Chinese or Japanese token.
+    if (!/^(zh|ja)-/.test(language)) return value;
+    return value.replace(/([\u3040-\u30ff\u3400-\u9fff])\s+(?=[\u3040-\u30ff\u3400-\u9fff。！？、，])/gu, '$1');
+  }
+
   function joinText(base, addition) {
     addition = (addition || '').trim();
     if (!base || !addition) return base || addition;
-    const separator = /^[,.!?;:，。！？；：、]/u.test(addition) ? '' : ' ';
+    const connected = /[\u3040-\u30ff\u3400-\u9fff。！？、，]$/u.test(base)
+      && /^[\u3040-\u30ff\u3400-\u9fff]/u.test(addition);
+    const separator = connected || /^[,.!?;:，。！？；：、؟،؛]/u.test(addition) ? '' : ' ';
     return base + separator + addition;
   }
 
   function saveTranscript(liveText = '') {
     try { localStorage.setItem(transcriptKey, JSON.stringify({ text: transcript, liveText })); }
     catch (error) {
-      console.warn('Не удалось сохранить текст', error);
+      console.warn(labels.noStorage, error);
       if (!storageWarningShown) {
         storageWarningShown = true;
-        showToast('Не удалось сохранить текст в браузере');
+        showToast('noStorage');
       }
     }
   }
@@ -197,7 +248,7 @@
       if (!saved || typeof saved.text !== 'string') return;
       transcript = joinText(saved.text, typeof saved.liveText === 'string' ? saved.liveText : '');
       if (transcript) renderTranscript();
-    } catch (error) { console.warn('Не удалось восстановить текст', error); }
+    } catch (error) { console.warn('[vt-transcript-v1]', error); }
   }
 
   function renderTranscript() {
@@ -230,7 +281,7 @@
 
   function commitPhrase(text) {
     removeInterim();
-    text = (text || '').trim();
+    text = phrase(text);
     if (!text) return;
     removePlaceholder();
     transcript = joinText(transcript, text);
@@ -243,13 +294,13 @@
     if (model && modelName === name) return;
     if (model) model.terminate();
     model = null;
-    setStatus('Загружаем языковую модель… В первый раз это может занять минуту.');
+    setStatus('loading');
     if (!window.Vosk) {
       await new Promise((resolve, reject) => {
         const script = document.createElement('script');
         script.src = '/vosk.js';
         script.onload = resolve;
-        script.onerror = () => reject(new UserError('Не удалось загрузить модуль распознавания речи.'));
+        script.onerror = () => reject(new UserError('engineFailed'));
         document.head.appendChild(script);
       });
     }
@@ -259,8 +310,8 @@
     let timer;
     try {
       await new Promise((resolve, reject) => {
-        timer = setTimeout(() => reject(new UserError('Время ожидания загрузки языковой модели истекло.')), 120000);
-        candidate.on('load', event => event.result ? resolve() : reject(new UserError('Не удалось загрузить языковую модель.')));
+        timer = setTimeout(() => reject(new UserError('timeout')), 120000);
+        candidate.on('load', event => event.result ? resolve() : reject(new UserError('modelFailed')));
         candidate.on('error', event => reject(new Error(event.error)));
       });
     } catch (error) {
@@ -272,17 +323,18 @@
   }
 
   function startNative(language) {
-    if (!SR) throw new UserError('Для этого языка нужно встроенное распознавание речи. Выберите другой язык или браузер.');
+    if (!SR) throw new UserError('needNative');
     const engine = nativeRecognition = new SR();
     engine.lang = language;
     engine.interimResults = true;
     engine.continuous = true;
     engine.onresult = event => {
       partial = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
+      // Rebuild pending words, but never append a previously finalized phrase twice.
+      for (let i = 0; i < event.results.length; i++) {
         const result = event.results[i];
-        if (result.isFinal) commitPhrase(result[0].transcript);
-        else partial += result[0].transcript;
+        if (!result.isFinal) partial = joinText(partial, phrase(result[0].transcript));
+        else if (i >= event.resultIndex) commitPhrase(result[0].transcript);
       }
       showInterim(partial);
     };
@@ -306,55 +358,60 @@
     dom.recordBtn.disabled = dom.langSelect.disabled = true;
     hideError();
     try {
-      if (!navigator.mediaDevices?.getUserMedia) throw new UserError('Для доступа к микрофону откройте сайт по HTTPS в браузере с поддержкой записи звука.');
-      if (!window.AudioContext && !window.webkitAudioContext) throw new UserError('Браузер не поддерживает обработку звука. Обновите его или откройте сайт в другом браузере.');
+      if (!navigator.mediaDevices?.getUserMedia) throw new UserError('https');
+      if (!window.AudioContext && !window.webkitAudioContext) throw new UserError('noAudio');
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const resumed = audioCtx.resume();
       resumed.catch(() => {});
-      setStatus('Запрашиваем доступ к микрофону…');
+      setStatus('requestMic');
       mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       let timer;
       try {
         await Promise.race([resumed, new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new UserError('Не удалось получить звук. Проверьте выбранный микрофон и попробуйте снова.')), 12000);
+          timer = setTimeout(() => reject(new UserError('audioFailed')), 12000);
         })]);
       } finally { clearTimeout(timer); }
-      const language = dom.langSelect.value;
-      if (!models) {
+      if (!models && language !== 'ar-SA') {
         try {
           const response = await fetch('/speech-models.json');
           if (!response.ok) throw new Error(response.status);
           models = await response.json();
         } catch (error) {
-          console.warn('Ошибка загрузки списка языковых моделей', error);
-          throw new UserError('Не удалось загрузить список языковых моделей. Проверьте подключение к интернету и попробуйте снова.');
+          console.warn(labels.listFailed, error);
+          if (!SR) throw new UserError('listFailed');
+          diag('speech', 'listFailed');
+          diag('speech', 'fallback');
         }
       }
-      const name = models[language.split('-')[0]];
+      const name = models?.[language.split('-')[0]];
       let local = false;
       if (name) {
         try { await loadModel(name); local = true; }
         catch (error) {
-          console.warn('Ошибка загрузки языковой модели', error);
-          const message = error instanceof UserError ? error.message : 'Не удалось загрузить языковую модель.';
-          diag('Распознавание речи', message);
-          if (!SR) throw new UserError(message + ' Проверьте подключение к интернету и попробуйте снова.');
-          diag('Распознавание речи', 'Используем встроенную службу браузера');
+          console.warn(labels.modelFailed, error);
+          const message = error instanceof UserError ? error.message : 'modelFailed';
+          diag('speech', message);
+          if (!SR) throw new UserError(message);
+          diag('speech', 'fallback');
         }
       }
       partial = '';
       if (local) {
         const engine = recognizer = new model.KaldiRecognizer(audioCtx.sampleRate);
         engine.on('partialresult', message => {
-          partial = message.result.partial;
+          if (recognizer !== engine) return;
+          partial = phrase(message.result.partial);
           showInterim(partial);
         });
         engine.on('result', message => {
+          if (recognizer !== engine) return;
+          const text = message.result.text || (!recording ? partial : '');
           partial = '';
-          commitPhrase(message.result.text);
+          commitPhrase(text);
         });
         engine.on('error', message => {
-          console.warn('Ошибка распознавания речи', message.error);
+          if (recognizer !== engine || !recording) return;
+          console.warn(labels.failed, message.error);
           stopRecording();
           showError(recognitionError(message.error));
         });
@@ -367,10 +424,10 @@
         startNative(language);
       }
       recording = true;
-      dom.btnLabel.textContent = 'Остановить запись';
+      dom.btnLabel.textContent = labels.stop;
       dom.recordBtn.classList.add('is-recording');
       startVisualizer(mediaStream);
-      setStatus('Слушаем…');
+      setStatus('listening');
     } catch (error) {
       stopRecording();
       showError(recognitionError(error));
@@ -382,9 +439,10 @@
     if (processor) { processor.disconnect(); processor.onaudioprocess = null; processor = null; }
     if (recognizer) {
       const engine = recognizer;
-      recognizer = null;
       dom.recordBtn.disabled = dom.langSelect.disabled = true;
       const finish = () => {
+        if (recognizer !== engine) return;
+        recognizer = null;
         clearTimeout(timeout);
         engine.remove();
         if (partial) commitPhrase(partial);
@@ -407,7 +465,7 @@
     if (mediaStream) { mediaStream.getTracks().forEach(track => track.stop()); mediaStream = null; }
     stopVisualizer();
     if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
-    dom.btnLabel.textContent = 'Начать запись';
+    dom.btnLabel.textContent = labels.start;
     dom.recordBtn.classList.remove('is-recording');
     setStatus('');
   }
@@ -419,29 +477,31 @@
   }
 
   // ---- Transcript actions ----
-  const getText = () => transcript;
+  const getText = () => joinText(transcript, partial);
 
   function copyTranscript() {
-    if (!transcript.length) { showToast('Пока нечего копировать'); return; }
-    if (!navigator.clipboard?.writeText) { showToast('Буфер обмена недоступен. Выделите текст и скопируйте его вручную.'); return; }
-    navigator.clipboard.writeText(getText()).then(() => showToast('Текст скопирован')).catch(() => showToast('Не удалось скопировать текст'));
+    if (!getText()) { showToast('nothingCopy'); return; }
+    if (!navigator.clipboard?.writeText) { showToast('clipboard'); return; }
+    navigator.clipboard.writeText(getText()).then(() => showToast('copied')).catch(() => showToast('copyFailed'));
   }
   function downloadTranscript() {
-    if (!transcript.length) { showToast('Пока нечего скачивать'); return; }
+    if (!getText()) { showToast('nothingDownload'); return; }
     const now = new Date();
-    const time = now.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }).replace(':', '-');
+    const date = now.toLocaleDateString(language, { calendar: 'gregory' })
+      .replace(/[\u200e\u200f]/g, '').replace(/[\\/]/g, '-');
+    const time = now.toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit', hour12: false }).replace(/:/g, '-');
     const url = URL.createObjectURL(new Blob([getText()], { type: 'text/plain;charset=utf-8' }));
     Object.assign(document.createElement('a'), {
-      href: url, download: `Расшифровка_${now.toLocaleDateString('ru-RU')}_${time}.txt`
+      href: url, download: `${labels.transcript}_${date}_${time}.txt`
     }).click();
     URL.revokeObjectURL(url);
-    showToast('Скачивание началось');
+    showToast('downloading');
   }
   function clearTranscript() {
     transcript = ''; interimEl = null; partial = '';
     saveTranscript();
     dom.transcriptBody.replaceChildren(dom.placeholder);
-    showToast('Текст очищен');
+    showToast('cleared');
   }
 
   // ---- Events ----
@@ -463,16 +523,20 @@
     }
   });
 
-  // Toggle diag panel
-  const diagToggle = $('diagToggle');
-  if (diagToggle && dom.diagPanel) {
-    diagToggle.addEventListener('click', () => {
-      const hidden = dom.diagPanel.style.display === 'none';
-      dom.diagPanel.style.display = hidden ? 'block' : 'none';
-      diagToggle.setAttribute('aria-expanded', String(hidden));
-      diagToggle.textContent = hidden ? 'Скрыть диагностику' : 'Диагностика';
-    });
-  }
+  dom.diagToggle.addEventListener('click', () => {
+    dom.diagPanel.hidden = !dom.diagPanel.hidden;
+    dom.diagToggle.setAttribute('aria-expanded', String(!dom.diagPanel.hidden));
+    dom.diagToggle.textContent = dom.diagPanel.hidden ? labels.diagnostics : labels.hideDiagnostics;
+  });
+
+  dom.langSelect.addEventListener('change', () => {
+    if (dom.langSelect.disabled) {
+      dom.langSelect.value = language;
+      return;
+    }
+    selectLanguage(dom.langSelect.value);
+    try { localStorage.setItem(languageKey, language); } catch {}
+  });
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
