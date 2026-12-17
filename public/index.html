@@ -38,11 +38,14 @@
 
     <!-- Main Control -->
     <section class="control">
+      <noscript>Чтобы включить микрофон и распознавать речь, разрешите JavaScript в браузере.</noscript>
       <button id="recordBtn" class="control__btn" tabindex="0">
         <span class="control__indicator" id="indicator"></span>
         <span class="control__label" id="btnLabel">Начать запись</span>
       </button>
       <div class="control__status" id="statusText" role="status"></div>
+      <progress id="loadProgress" aria-label="Загрузка русской модели" max="100" hidden></progress>
+      <button class="action-btn" id="resumeAudio" hidden>Включить звук микрофона</button>
     </section>
 
     <!-- Transcript Output -->

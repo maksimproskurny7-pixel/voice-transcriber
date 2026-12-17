@@ -208,6 +208,11 @@ body {
   transition: opacity .3s;
 }
 
+#loadProgress { width: min(100%, 17rem); height: .45rem; accent-color: var(--accent); }
+#resumeAudio[hidden] { display: none; }
+.control__status { line-height: 1.45; max-width: 32rem; }
+.control__btn:disabled { opacity: .7; cursor: wait; }
+
 /* Browser badge variants */
 .browser-badge--ok   { border-color: var(--success); color: var(--success); background: rgba(46,204,113,.1); }
 .browser-badge--warn { border-color: #f39c12; color: #f39c12; background: rgba(243,156,18,.1); }

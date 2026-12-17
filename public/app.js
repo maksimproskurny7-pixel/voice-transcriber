@@ -12,6 +12,7 @@
     dark: 'Включить тёмную тему',
     browser: 'Браузер',
     speech: 'Встроенное распознавание речи',
+    mode: 'Распознавание',
     available: 'доступно',
     unavailable: 'недоступно',
     protocol: 'Протокол',
@@ -21,7 +22,16 @@
     noWave: 'Не удалось показать уровень звука',
     fallback: 'Используем встроенное распознавание речи',
     requestMic: 'Запрашиваем доступ к микрофону…',
-    loading: 'Загружаем модель для распознавания русской речи… В первый раз это может занять минуту.',
+    loading: 'Идёт запись. Можно говорить. Текст появится после загрузки русской модели.',
+    preparingText: 'Запись остановлена. Готовим распознавание записанной речи…',
+    starting: 'Подключаем микрофон…',
+    finishing: 'Завершаем расшифровку…',
+    cancel: 'Отменить',
+    input: 'Звук с микрофона',
+    local: 'Русская модель на устройстве',
+    memory: 'Модель работает без сохранения в браузере',
+    resume: 'Браузер приостановил звук. Нажмите «Включить звук микрофона».',
+    repeat: 'Включено распознавание браузера. Повторите фразу.',
     listening: 'Слушаем…',
     noStorage: 'Не удалось сохранить текст в браузере',
     nothingCopy: 'Пока нечего копировать',
@@ -73,9 +83,7 @@
     diagLog:        $('diagLog'),
   };
 
-  let mediaStream, audioCtx, analyser, animFrameId, interimEl;
-  let recording = false;
-  let recognizer, processor, model, nativeRecognition;
+  let analyser, animFrameId, interimEl;
   let partial = '';
   let transcript = '';
   const transcriptKey = 'vt-transcript-v1';
@@ -113,7 +121,7 @@
   applyTheme(savedTheme === 'light' ? 'light' : 'dark');
   restoreTranscript();
   if (/Mac|iPhone|iPad/.test(navigator.platform)) $('saveShortcut').textContent = '⌘S';
-  diag('browser', null, navigator.userAgent.slice(0, 80));
+  diag('browser', null, navigator.userAgent);
   diag('speech', SR ? 'available' : 'unavailable');
   diag('protocol', null, location.protocol.slice(0, -1).toUpperCase());
 
@@ -163,21 +171,23 @@
   }
 
   // ---- Waveform ----
-  function startVisualizer(stream) {
+  function startVisualizer(s) {
     try {
 
-      analyser = audioCtx.createAnalyser();
+      analyser = s.ctx.createAnalyser();
       analyser.fftSize = 256;
-      audioCtx.createMediaStreamSource(stream).connect(analyser);
+      s.source.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const ctx = dom.canvas.getContext('2d');
+      if (!ctx) throw new Error(labels.noWave);
       dom.visualizer.classList.add('is-visible');
       (function draw() {
         animFrameId = requestAnimationFrame(draw);
         const W = dom.canvas.offsetWidth, H = dom.canvas.offsetHeight;
-        const dpr = window.devicePixelRatio || 1;
-        dom.canvas.width = W * dpr; dom.canvas.height = H * dpr;
-        const ctx = dom.canvas.getContext('2d');
-        ctx.scale(dpr, dpr);
-        const data = new Uint8Array(analyser.frequencyBinCount);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        if (dom.canvas.width !== Math.round(W * dpr)) dom.canvas.width = Math.round(W * dpr);
+        if (dom.canvas.height !== Math.round(H * dpr)) dom.canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         analyser.getByteFrequencyData(data);
         ctx.fillStyle = document.documentElement.getAttribute('data-theme') !== 'light' ? '#16161d' : '#fff';
         ctx.fillRect(0, 0, W, H);
@@ -274,175 +284,414 @@
     dom.transcriptBody.scrollTop = dom.transcriptBody.scrollHeight;
   }
 
-  async function loadModel() {
-    if (model) return;
-    setStatus('loading');
-    const response = await fetch('/speech-models.json');
-    if (!response.ok) throw new UserError('modelFailed');
-    const { ru: name } = await response.json();
-    if (!name) throw new UserError('modelFailed');
-    if (!window.Vosk) {
-      await new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = '/vosk.js';
-        script.onload = resolve;
-        script.onerror = () => reject(new UserError('engineFailed'));
-        document.head.appendChild(script);
-      });
-    }
-    const url = new URL('/models/vosk-model-' + name + '.tar.gz', location.origin);
-    url.searchParams.set('layout', '2');
-    const candidate = new Vosk.Model(url.href);
-    let timer;
-    try {
-      await new Promise((resolve, reject) => {
-        timer = setTimeout(() => reject(new UserError('timeout')), 120000);
-        candidate.on('load', event => event.result ? resolve() : reject(new UserError('modelFailed')));
-        candidate.on('error', event => reject(new Error(event.error)));
-      });
-    } catch (error) {
-      candidate.terminate();
-      throw error;
-    } finally { clearTimeout(timer); }
-    model = candidate;
+  // Only the current session may own a microphone or change the transcript.
+  let session, nextId = 0, worker, ready = false;
+  const progress = $('loadProgress');
+  const placeholderText = dom.placeholder.textContent;
+  const resumeButton = $('resumeAudio');
+
+  function cancelWorker() {
+    if (worker) worker.terminate();
+    worker = null;
+    ready = false;
   }
 
-  function startNative() {
-    const engine = nativeRecognition = new SR();
-    engine.lang = SPEECH_LOCALE;
-    engine.interimResults = true;
-    engine.continuous = true;
-    engine.onresult = event => {
-      partial = '';
-      // Rebuild pending words, but never append a previously finalized phrase twice.
-      for (let i = 0; i < event.results.length; i++) {
-        const result = event.results[i];
-        if (!result.isFinal) partial = joinText(partial, result[0].transcript);
-        else if (i >= event.resultIndex) commitPhrase(result[0].transcript);
-      }
-      showInterim(partial);
-    };
-    engine.onerror = event => {
-      if (event.error === 'no-speech') return;
-      stopRecording();
-      showError(recognitionError(event.error));
-    };
-    engine.onend = () => {
-      if (recording && nativeRecognition === engine) {
-        try { engine.start(); } catch (error) {
-          stopRecording();
-          showError(recognitionError(error));
-        }
-      }
-    };
-    engine.start();
-  }
-
-  async function startRecording() {
-    dom.recordBtn.disabled = true;
-    hideError();
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) throw new UserError('https');
-      if (!window.AudioContext && !window.webkitAudioContext) throw new UserError('noAudio');
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const resumed = audioCtx.resume();
-      resumed.catch(() => {});
-      setStatus('requestMic');
-      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      let timer;
-      try {
-        await Promise.race([resumed, new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new UserError('audioFailed')), 12000);
-        })]);
-      } finally { clearTimeout(timer); }
-      try {
-        await loadModel();
-      } catch (error) {
-        console.warn(labels.modelFailed, error);
-        const message = error instanceof UserError ? error.message : 'modelFailed';
-        diag('speech', message);
-        if (!SR) throw new UserError(message);
-        diag('speech', 'fallback');
-      }
-      partial = '';
-      if (model) {
-        const engine = recognizer = new model.KaldiRecognizer(audioCtx.sampleRate);
-        engine.on('partialresult', message => {
-          if (recognizer !== engine) return;
-          partial = (message.result.partial || '').trim();
-          showInterim(partial);
-        });
-        engine.on('result', message => {
-          if (recognizer !== engine) return;
-          const text = message.result.text || (!recording ? partial : '');
-          partial = '';
-          commitPhrase(text);
-        });
-        engine.on('error', message => {
-          if (recognizer !== engine || !recording) return;
-          console.warn(labels.failed, message.error);
-          stopRecording();
-          showError(recognitionError(message.error));
-        });
-        const source = audioCtx.createMediaStreamSource(mediaStream);
-        processor = audioCtx.createScriptProcessor(4096, 1, 1);
-        processor.onaudioprocess = event => engine.acceptWaveform(event.inputBuffer);
-        source.connect(processor);
-        processor.connect(audioCtx.destination);
-      } else {
-        startNative();
-      }
-      recording = true;
-      dom.btnLabel.textContent = labels.stop;
-      dom.recordBtn.classList.add('is-recording');
-      startVisualizer(mediaStream);
-      setStatus('listening');
-    } catch (error) {
-      stopRecording();
-      showError(recognitionError(error));
-    } finally { dom.recordBtn.disabled = false; }
-  }
-
-  function stopRecording() {
-    recording = false;
-    if (processor) { processor.disconnect(); processor.onaudioprocess = null; processor = null; }
-    if (recognizer) {
-      const engine = recognizer;
-      dom.recordBtn.disabled = true;
-      const finish = () => {
-        if (recognizer !== engine) return;
-        recognizer = null;
-        clearTimeout(timeout);
-        engine.remove();
-        if (partial) commitPhrase(partial);
-        partial = '';
-        dom.recordBtn.disabled = false;
-      };
-      const timeout = setTimeout(finish, 2000);
-      engine.addEventListener('result', finish, { once: true });
-      engine.retrieveFinalResult();
-    } else {
-      if (partial) commitPhrase(partial);
-      partial = '';
+  function releaseAudio(s) {
+    clearTimeout(s.inputTimer);
+    clearTimeout(s.flushTimer);
+    if (s.processor) {
+      if (s.processor.port) s.processor.port.close();
+      else s.processor.onaudioprocess = null;
+      s.processor.disconnect();
+      s.processor = null;
     }
-    if (nativeRecognition) {
-      nativeRecognition.onend = nativeRecognition.onresult = nativeRecognition.onerror = null;
-      nativeRecognition.abort();
-      nativeRecognition = null;
+    if (s.source) { s.source.disconnect(); s.source = null; }
+    if (s.stream) {
+      for (const track of s.stream.getTracks()) {
+        track.onended = null;
+        track.stop();
+      }
+      s.stream = null;
     }
-    if (mediaStream) { mediaStream.getTracks().forEach(track => track.stop()); mediaStream = null; }
     stopVisualizer();
-    if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+    if (s.ctx) {
+      s.ctx.onstatechange = null;
+      s.ctx.close().catch(() => {});
+      s.ctx = null;
+    }
+    resumeButton.hidden = true;
+  }
+
+  function finish(s, error) {
+    if (s !== session) return;
+    session = null;
+    clearTimeout(s.timer);
+    clearTimeout(s.restart);
+    releaseAudio(s);
+    if (s.native) {
+      s.native.onend = s.native.onresult = s.native.onerror = null;
+      try { s.native.abort(); } catch {}
+    }
+    if (!ready || (s.created && !s.finalized)) cancelWorker();
+    if (partial) commitPhrase(partial);
+    partial = '';
+    s.queue.length = 0;
+    progress.hidden = true;
+    dom.placeholder.textContent = placeholderText;
+    if (!transcript && !dom.placeholder.isConnected) dom.transcriptBody.appendChild(dom.placeholder);
+    dom.recordBtn.disabled = false;
     dom.btnLabel.textContent = labels.start;
     dom.recordBtn.classList.remove('is-recording');
     setStatus('');
+    if (error) {
+      diag('status', error);
+      showError(error);
+    }
+  }
+
+  function markRecording() {
+    dom.placeholder.textContent = 'Здесь появится распознанная речь.';
+    dom.btnLabel.textContent = labels.stop;
+    dom.recordBtn.classList.add('is-recording');
+  }
+
+  function startNative(s, reason) {
+    if (session !== s || s.native) return;
+    diag('mode', reason);
+    clearTimeout(s.timer);
+    cancelWorker();
+    releaseAudio(s);
+    progress.hidden = true;
+    if (!SR || s.stopping) return finish(s, reason);
+    if (partial) commitPhrase(partial);
+    partial = '';
+    const repeat = s.received;
+    s.queue.length = 0;
+    diag('mode', 'fallback');
+    try {
+      const engine = s.native = new SR();
+      engine.lang = SPEECH_LOCALE;
+      engine.interimResults = true;
+      engine.continuous = true;
+      let restarts = 0, lastStart;
+      const start = () => {
+        if (session !== s) return;
+        lastStart = Date.now();
+        try { engine.start(); }
+        catch (e) { finish(s, recognitionError(e)); }
+      };
+      engine.onstart = () => {
+        if (session !== s) return;
+        markRecording();
+        setStatus(repeat && !s.heard ? 'repeat' : 'listening');
+      };
+      engine.onresult = event => {
+        if (session !== s) return;
+        if (!s.heard) { s.heard = true; setStatus('listening'); }
+        restarts = 0;
+        partial = '';
+        for (let i = 0; i < event.results.length; i++) {
+          const result = event.results[i];
+          if (!result.isFinal) partial = joinText(partial, result[0].transcript);
+          else if (i >= (event.resultIndex || 0)) commitPhrase(result[0].transcript);
+        }
+        showInterim(partial);
+      };
+      engine.onerror = event => {
+        if (event.error !== 'no-speech' && !s.stopping) finish(s, recognitionError(event.error));
+      };
+      engine.onend = () => {
+        if (session !== s) return;
+        if (s.stopping) return finish(s);
+        if (partial) { commitPhrase(partial); partial = ''; }
+        restarts = Date.now() - lastStart < 1000 ? restarts + 1 : 0;
+        if (restarts >= 3) return finish(s, 'unsupported');
+        s.restart = setTimeout(start, 250);
+      };
+      setStatus('fallback');
+      start();
+    } catch (error) { finish(s, recognitionError(error)); }
+  }
+
+  function armTimeout(s) {
+    clearTimeout(s.timer);
+    s.timer = setTimeout(() => {
+      if (session === s && !s.native) startNative(s, ready ? 'failed' : 'timeout');
+    }, ready ? 20000 : 90000);
+  }
+
+  // Bounded messages in flight let slow devices catch up after the first download.
+  // vosk-browser 0.0.8 replies once per audioChunk. "remove" returns the last
+  // words and frees the recognizer, so it must follow every ordinary reply.
+  function pump(s) {
+    if (session !== s || !ready || s.native || s.removing) return;
+    const recognizerId = s.id;
+    if (!s.created && s.queue.length) {
+      s.created = true;
+      worker.postMessage({ action: 'create', recognizerId, sampleRate: s.rate });
+    }
+    while (s.queue.length && s.pending < 6) {
+      const data = s.queue.shift();
+      s.samples -= data.length;
+      for (let i = 0; i < data.length; i++) data[i] *= 32768;
+      worker.postMessage({ action: 'audioChunk', data, recognizerId, sampleRate: s.rate }, [data.buffer]);
+      if (s.pending === 0) armTimeout(s);
+      s.pending++;
+    }
+    if (!s.pending && s.flushed) {
+      if (!s.created) return finish(s);
+      s.removing = true;
+      worker.postMessage({ action: 'remove', recognizerId });
+      armTimeout(s);
+    }
+  }
+
+  function updateStatus(s) {
+    if (session !== s || s.native || !resumeButton.hidden) return;
+    const key = s.stopping ? (ready ? 'finishing' : 'preparingText')
+      : !s.received ? 'starting' : ready ? 'listening' : 'loading';
+    if (dom.statusText.textContent !== labels[key]) setStatus(key);
+  }
+
+  function receive(s, message) {
+    if (!message || session !== s || s.native) return;
+    if (message.recognizerId && message.recognizerId !== s.id) return;
+    switch (message.event) {
+      case 'memory': diag('mode', 'memory'); break;
+      case 'progress':
+        progress.value = Math.min(100, message.percent);
+        progress.hidden = false;
+        armTimeout(s);
+        break;
+      case 'load':
+        if (!message.result) return startNative(s, 'modelFailed');
+        ready = true;
+        clearTimeout(s.timer);
+        progress.hidden = true;
+        diag('mode', 'local');
+        updateStatus(s);
+        pump(s);
+        break;
+      case 'error':
+        startNative(s, ready ? 'failed' : 'modelFailed');
+        break;
+      case 'partialresult':
+      case 'result': {
+        const result = message.result || {};
+        if (message.event === 'result') {
+          commitPhrase(result.text || (s.removing ? partial : ''));
+          partial = '';
+        } else {
+          const next = (result.partial || '').trim();
+          if (next !== partial) { partial = next; showInterim(partial); }
+        }
+        if (s.removing) { s.finalized = true; return finish(s); }
+        s.pending--;
+        if (s.pending) armTimeout(s);
+        else clearTimeout(s.timer);
+        pump(s);
+        break;
+      }
+    }
+  }
+
+  async function prepareModel(s) {
+    if (!worker) worker = new Worker('/vosk-worker.js');
+    else if (ready) diag('mode', 'local');
+    const active = worker;
+    active.onerror = () => {
+      if (worker !== active) return;
+      if (session === s) startNative(s, 'engineFailed');
+      else cancelWorker();
+    };
+    active.onmessage = event => {
+      if (worker === active) receive(s, event.data);
+    };
+    if (ready) return;
+    armTimeout(s);
+    const response = await fetch('/speech-models.json');
+    if (!response.ok) throw new UserError('modelFailed');
+    const { ru } = await response.json();
+    if (session !== s || worker !== active) return;
+    if (!/^small-ru-[0-9.]+$/.test(ru)) throw new UserError('modelFailed');
+    const url = new URL('/models/vosk-model-' + ru + '.tar.gz?layout=2', location.origin);
+    active.postMessage({ action: 'set', key: 'logLevel', value: -1 });
+    active.postMessage({ action: 'load', modelUrl: url.href });
+  }
+
+  function capture(s, data) {
+    if (session !== s || s.native || s.flushed) return;
+    if (!s.received) {
+      s.received = true;
+      clearTimeout(s.inputTimer);
+      resumeButton.hidden = true;
+      updateStatus(s);
+    }
+    if (s.samples + data.length > s.rate * 120) {
+      // Cap RAM while loading. Never overwrite the beginning of a recording.
+      return startNative(s, 'timeout');
+    }
+    s.samples += data.length;
+    s.queue.push(data);
+    pump(s);
+  }
+
+  function connectInput(s, worklet) {
+    if (s.processor) {
+      s.source.disconnect();
+      s.processor.disconnect();
+      if (s.processor.port) s.processor.port.close();
+    }
+    const ctx = s.ctx;
+    let node;
+    if (worklet) {
+      node = new AudioWorkletNode(ctx, 'microphone', {
+        channelCount: 1, channelCountMode: 'explicit', outputChannelCount: [1]
+      });
+      node.port.onmessage = e => {
+        if (node !== s.processor) return;
+        if (e.data === null) return flushed(s);
+        capture(s, e.data);
+      };
+      node.onprocessorerror = () => {
+        if (node === s.processor && !s.stopping) tryLegacyInput(s);
+      };
+    } else {
+      node = ctx.createScriptProcessor(2048, 1, 1);
+      node.onaudioprocess = e => {
+        if (node === s.processor && !s.stopping) capture(s, e.inputBuffer.getChannelData(0).slice());
+      };
+    }
+    s.processor = node;
+    s.source.connect(node);
+    node.connect(ctx.destination);
+    diag('input', null, (worklet ? 'AudioWorklet' : 'ScriptProcessor') + ' · ' + s.rate + ' Гц');
+    watchInput(s);
+  }
+
+  function tryLegacyInput(s) {
+    try { connectInput(s, false); }
+    catch { startNative(s, 'noAudio'); }
+  }
+
+  function watchInput(s) {
+    clearTimeout(s.inputTimer);
+    s.inputTimer = setTimeout(() => {
+      if (session !== s || s.native || s.stopping) return;
+      if (s.ctx.state !== 'running') {
+        resumeButton.hidden = false;
+        setStatus('resume');
+      } else if (!s.received) {
+        if (s.processor.port) tryLegacyInput(s);
+        else startNative(s, 'audioFailed');
+      }
+    }, 3500);
+  }
+
+  resumeButton.addEventListener('click', () => {
+    const s = session;
+    if (!s?.ctx) return;
+    resumeButton.hidden = true;
+    if (s.resumeAttempted) return startNative(s, 'audioFailed');
+    s.resumeAttempted = true;
+    s.ctx.resume().catch(() => startNative(s, 'audioFailed'));
+    watchInput(s);
+  });
+
+  async function startRecording() {
+    hideError();
+    const s = session = { id: String(++nextId), queue: [], pending: 0, samples: 0 };
+    partial = '';
+    progress.hidden = true;
+    progress.removeAttribute('value');
+    dom.btnLabel.textContent = labels.cancel;
+    setStatus('requestMic');
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (!navigator.mediaDevices?.getUserMedia) return startNative(s, 'https');
+    if (!Context || !window.Worker || !window.WebAssembly) return startNative(s, 'noAudio');
+    try {
+      // Safari needs a direct gesture before the permission dialog and can
+      // suspend the graph a second time when the new audio route is selected.
+      const ctx = s.ctx = new Context();
+      ctx.resume().catch(() => {});
+      const moduleReady = ctx.audioWorklet && window.AudioWorkletNode
+        ? ctx.audioWorklet.addModule('/microphone.js').then(() => true, () => false)
+        : Promise.resolve(false);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (session !== s) { stream.getTracks().forEach(t => t.stop()); return; }
+      s.stream = stream;
+      const track = stream.getAudioTracks()[0];
+      if (!track || track.readyState === 'ended') return finish(s, 'noMic');
+      track.onended = () => { if (!s.stopping) finish(s, 'micBusy'); };
+      if (ctx.state !== 'running') ctx.resume().catch(() => {});
+      s.rate = ctx.sampleRate;
+      s.source = ctx.createMediaStreamSource(stream);
+      ctx.onstatechange = () => {
+        if (session !== s || s.stopping || s.native) return;
+        if (ctx.state === 'running') {
+          s.resumeAttempted = false;
+          resumeButton.hidden = true;
+          updateStatus(s);
+        } else if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+          resumeButton.hidden = false;
+          setStatus('resume');
+          ctx.resume().catch(() => {});
+        }
+      };
+      markRecording();
+      updateStatus(s);
+      startVisualizer(s);
+      prepareModel(s).catch(() => startNative(s, 'modelFailed'));
+      const worklet = await Promise.race([moduleReady, new Promise(r => setTimeout(() => r(false), 350))]);
+      if (session !== s || s.native || s.stopping) return;
+      try { connectInput(s, worklet); }
+      catch { tryLegacyInput(s); }
+    } catch (error) {
+      if (session !== s) return;
+      const key = recognitionError(error);
+      if (s.stream || !s.ctx) startNative(s, 'audioFailed');
+      else finish(s, key);
+    }
+  }
+
+  function flushed(s) {
+    if (session !== s || s.flushed || !s.stopping) return;
+    s.flushed = true;
+    releaseAudio(s);
+    if (!s.received) return finish(s);
+    pump(s);
+  }
+
+  function stopRecording(s) {
+    if (s.stopping) return finish(s);
+    s.stopping = true;
+    dom.btnLabel.textContent = labels.cancel;
+    dom.recordBtn.classList.remove('is-recording');
+    if (s.native) {
+      clearTimeout(s.restart);
+      setStatus('finishing');
+      s.timer = setTimeout(() => finish(s), 2500);
+      try { s.native.stop(); } catch { finish(s); }
+      return;
+    }
+    if (!s.stream) return finish(s);
+    resumeButton.hidden = true;
+    updateStatus(s);
+    if (s.processor?.port) {
+      s.flushTimer = setTimeout(() => flushed(s), 250);
+      s.processor.port.postMessage('flush');
+    } else flushed(s);
   }
 
   function toggleRecording() {
-    if (dom.recordBtn.disabled) return;
-    if (recording) stopRecording();
+    if (session) stopRecording(session);
     else startRecording();
   }
+
+  window.addEventListener('pagehide', () => {
+    if (session) finish(session);
+    cancelWorker();
+  });
 
   // ---- Transcript actions ----
   const getText = () => joinText(transcript, partial);
@@ -496,6 +745,6 @@
     dom.diagToggle.textContent = dom.diagPanel.hidden ? labels.diagnostics : labels.hideDiagnostics;
   });
 
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
 })();
 
