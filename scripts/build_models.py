@@ -1,150 +1,125 @@
-"""Package the Russian Vosk model in the archive layout used by vosk-browser."""
+"""Build the static GigaAM application. Only build machines contact the model registry."""
 import base64
 import hashlib
 import json
 import re
 import shutil
 import tarfile
-import tempfile
-from pathlib import Path, PurePosixPath
-from urllib.request import urlopen
-from zipfile import ZipFile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.request import Request, urlopen
 
-SOURCE = Path("public")
-PUBLIC = Path("dist")
-
-
-def build_page():
-    # One response is sufficient to paint the UI and attach all controls.
-    # Keep the separate files available to older pages during the upgrade.
-    PUBLIC.mkdir(exist_ok=True)
-    for asset in ("app.js", "styles.css", "icon-192.svg", "icon-512.svg",
-                  "manifest.json", "speech-models.json", "microphone.js"):
-        shutil.copyfile(SOURCE / asset, PUBLIC / asset)
-    html = (SOURCE / "index.html").read_text()
-    css = (SOURCE / "styles.css").read_text()
-    js = (SOURCE / "app.js").read_text()
-    html = html.replace('<link rel="stylesheet" href="styles.css">', f"<style>{css}</style>")
-    html = html.replace('<script type="module" src="app.js"></script>', f"<script>{js}</script>")
-    (PUBLIC / "index.html").write_text(html)
+PUBLIC = Path('public')
+OUT = Path('dist')
+CACHE = Path('.model-cache')
+REVISION = 'b383b237364db47ff2e0682cde51be5396c97b7b'
+REPO = 'https://huggingface.co/ai-babai/gigaam-v4-onnx/resolve/'
+ORT = 'https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.31.1.tgz'
+EXPECTED = {
+    'model.int8.onnx': '0f61ec8ca69517cb68e24531c5000053b80ab84cf7071cc294571edfae493462',
+    'preprocessor.onnx': '16766f24ee0b35f680854a1798e65dfc011fe818094b3e29c9fc3a86871d3a7b',
+    'tokens.txt': 'c6a37fab667d53c37e66835c90083808daa116c3993c5e93ce518b5a3896de6e',
+    'ort.tgz': 'bdccdb9fbb9ab537247c0c734e9b1d2b1b338b4f2a09faa58f0dc1cfa27c312c',
+}
 
 
-def version_service_worker():
-    # Cache-first visits must still pick up the next release.
-    sw = (SOURCE / "sw.js").read_text()
-    digest = hashlib.sha256(sw.encode())
-    for path in sorted(PUBLIC.iterdir()):
-        if path.is_file() and path.name != "sw.js":
-            digest.update(path.read_bytes())
-    (PUBLIC / "sw.js").write_text(sw.replace("vt-dev", "vt-" + digest.hexdigest()[:16]))
+def digest(path):
+    out = hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            out.update(chunk)
+    return out.hexdigest()
 
 
-def build_worker():
-    """Serve the pinned vosk-browser 0.0.8 worker directly, without a blob URL."""
-    bundle = Path("node_modules/vosk-browser/dist/vosk.js").read_text()
-    # Keep support for tabs opened before the new client was deployed.
-    (PUBLIC / "vosk.js").write_text(bundle)
-    match = re.search(r"var WorkerFactory = createBase64WorkerFactory\('([^']+)', null, false\);", bundle)
-    if not match:
-        raise ValueError("Check vosk-browser worker format before upgrading")
-    worker = base64.b64decode(match[1], validate=True).decode()
-
-    def replace_once(old, new):
-        nonlocal worker
-        if worker.count(old) != 1:
-            raise ValueError(f"Unexpected vosk-browser worker code: {old}")
-        worker = worker.replace(old, new)
-
-    # The model can still run from memory when browser storage is restricted.
-    replace_once("this.Vosk.FS.mount(this.Vosk.IDBFS, {}, storagePath);", """
-        try {
-            if (!self.indexedDB) throw new Error('Storage unavailable');
-            this.Vosk.FS.mount(this.Vosk.IDBFS, {}, storagePath);
-        } catch {
-            this.volatile = true;
-            ctx.postMessage({ event: 'memory' });
-            return;
-        }
-    """)
-    replace_once("return this.Vosk.syncFilesystem(true);", """
-        return this.Vosk.syncFilesystem(true).catch(() => {
-            this.Vosk.FS.unmount(storagePath);
-            this.volatile = true;
-            ctx.postMessage({ event: 'memory' });
-        });
-    """)
-    replace_once("return this.Vosk.syncFilesystem(false);", """
-        if (!this.volatile) return this.Vosk.syncFilesystem(false).catch(() => {
-            ctx.postMessage({ event: 'memory' });
-        });
-    """)
-    replace_once("bytesWritten=bytesWritten+value.length;", """
-        const previous = bytesWritten;
-        bytesWritten += value.length;
-        if (length && Math.floor(previous * 100 / length) !== Math.floor(bytesWritten * 100 / length))
-            self.postMessage({event: 'progress', percent: Math.floor(bytesWritten * 100 / length)});
-    """)
-    replace_once("yield writeStreamToFile(response.body.getReader(),file,contentLength);", """
-        if (response.body && response.body.getReader) {
-            yield writeStreamToFile(response.body.getReader(),file,contentLength);
-        } else {
-            const data = new Uint8Array(yield response.arrayBuffer());
-            FS.write(file, data, 0, data.length);
-        }
-    """)
-    # Avoid serializing the entire microphone buffer for disabled debug logs.
-    replace_once("this.logger.debug(JSON.stringify(message));", "")
-    (PUBLIC / "vosk-worker.js").write_text(worker)
-
-
-def pack_model(source, destination):
-    with ZipFile(source) as archive:
-        configs = [name for name in archive.namelist() if name.endswith("/conf/mfcc.conf")]
-        if len(configs) != 1:
-            raise ValueError(f"Expected one acoustic configuration in {destination.name}")
-        root = PurePosixPath(configs[0]).parents[1]
-        archive.getinfo(str(root / "am/final.mdl"))
-        with tarfile.open(destination, "w:gz", compresslevel=3, format=tarfile.GNU_FORMAT) as tar:
-            directories = set()
-            for entry in archive.infolist():
-                path = PurePosixPath(entry.filename)
-                if entry.is_dir() or not path.is_relative_to(root) or ".." in path.parts:
-                    continue
-                target = "model" / path.relative_to(root)
-                for parent in reversed(target.parents):
-                    if parent != PurePosixPath(".") and parent not in directories:
-                        directory = tarfile.TarInfo(str(parent))
-                        directory.type = tarfile.DIRTYPE
-                        directory.mode = 0o755
-                        tar.addfile(directory)
-                        directories.add(parent)
-                member = tarfile.TarInfo(str(target))
-                member.size = entry.file_size
-                with archive.open(entry) as data:
-                    tar.addfile(member, data)
-
-
-def prepare(name):
-    archive = f"vosk-model-{name}"
-    destination = PUBLIC / "models" / f"{archive}.tar.gz"
+def acquire(name):
+    path = CACHE / name
+    if path.exists() and digest(path) == EXPECTED[name]:
+        return
+    temp = CACHE / (name + '.partial')
     for attempt in range(3):
         try:
-            with tempfile.TemporaryFile() as source:
-                with urlopen(f"https://alphacephei.com/vosk/models/{archive}.zip", timeout=90) as response:
-                    shutil.copyfileobj(response, source)
-                source.seek(0)
-                pack_model(source, destination)
-            print(f"Packaged {name}", flush=True)
+            revision = REVISION if attempt != 1 else 'main'
+            url = ORT if name == 'ort.tgz' else REPO + revision + '/ctc-e2e/' + name
+            if attempt and name != 'ort.tgz':
+                url += '?download=true'
+            print('Downloading', name, 'attempt', attempt+1, flush=True)
+            with urlopen(Request(url, headers={'User-Agent':'VoiceTranscriberBuild/2'}), timeout=150) as r:
+                with temp.open('wb') as f:
+                    shutil.copyfileobj(r, f, length=1024 * 1024)
+            if digest(temp) != EXPECTED[name]:
+                raise ValueError('Unexpected checksum: ' + name)
+            temp.replace(path)
             return
-        except Exception:
+        except Exception as e:
             if attempt == 2:
                 raise
+            print(name, type(e).__name__, 'retrying', flush=True)
+            time.sleep(2 + attempt)
 
 
-if __name__ == "__main__":
-    build_page()
-    build_worker()
-    version_service_worker()
-    (PUBLIC / "models").mkdir(exist_ok=True)
-    models = json.loads((PUBLIC / "speech-models.json").read_text())
-    prepare(models["ru"])
+def read(name):
+    return (PUBLIC / name).read_text(encoding='utf-8')
+
+
+def build():
+    CACHE.mkdir(exist_ok=True)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(acquire, EXPECTED))
+    if OUT.exists():
+        shutil.rmtree(OUT)
+    (OUT / 'models').mkdir(parents=True)
+    shutil.copytree(PUBLIC / 'licenses', OUT / 'licenses')
+    for name in ('manifest.json','icon-192.svg','icon-512.svg'):
+        shutil.copyfile(PUBLIC/name, OUT/name)
+
+    with tarfile.open(CACHE/'ort.tgz', 'r:gz') as f:
+        ort = f.extractfile('package/dist/ort.wasm.bundle.min.mjs').read().decode()
+        wasm = f.extractfile('package/dist/ort-wasm-simd-threaded.wasm').read()
+
+    # Supply the runtime binary explicitly and run a single classic worker for broad compatibility.
+    ort = ort.split('//# sourceMappingURL=')[0]
+    export = re.search(r'(\w+) as default', ort).group(1)
+    ort = re.sub(r'export\{[^}]+\};\s*$', '', ort).replace('import.meta.url','self.location.href')
+    worker = ort + '\n;(' + read('recognition.js') + ')(' + export + ');'
+    worker_path = 'engine-' + hashlib.sha256(worker.encode()).hexdigest()[:20] + '.js'
+    (OUT / worker_path).write_bytes(worker.encode())
+
+    parts = []
+    sizes = {}
+    chunk = 8 * 1024 * 1024
+    for key, body in [('wasm',wasm), ('mel',(CACHE/'preprocessor.onnx').read_bytes()),
+                      ('weights',(CACHE/'model.int8.onnx').read_bytes())]:
+        sizes[key] = len(body)
+        for offset in range(0,len(body),chunk):
+            block = body[offset:offset+chunk]
+            sha = hashlib.sha256(block).hexdigest()
+            (OUT/'models'/(sha+'.bin')).write_bytes(block)
+            parts.append([key,offset,len(block),sha])
+    tokens = [line.rsplit(' ',1)[0].replace('▁',' ') for line in
+              (CACHE/'tokens.txt').read_text(encoding='utf-8').splitlines()]
+    assert len(tokens) == 146 and tokens[-1] == '<blk>'
+    data = dict(sizes=sizes,parts=parts,tokens=tokens,worker='/'+worker_path)
+
+    # Deliver the controls and their styles with the first HTML response.
+    script = "'use strict';\nconst runtime=" + json.dumps(data,ensure_ascii=False) + ';\n'
+    script += read('loader.js') + '\n' + read('app.js')
+    css = read('styles.css')
+    def csp(s):
+        return base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()
+    html = read('index.html').replace('SCRIPT_DIGEST',csp(script)).replace('STYLE_DIGEST',csp(css))
+    html = html.replace('<!-- STYLES -->','<style>'+css+'</style>')
+    html = html.replace('<!-- APPLICATION -->','<script>'+script+'</script>')
+    (OUT/'index.html').write_bytes(html.encode())
+    # This path bypasses the previous offline shell on a first visit after upgrading.
+    (OUT/'gigaam.html').write_bytes(html.encode())
+
+    sw = read('sw.js').replace('ENGINE_PATH','/'+worker_path)
+    version = hashlib.sha256((sw + html + read('manifest.json') + read('icon-192.svg') +
+                              read('icon-512.svg')).encode()).hexdigest()[:16]
+    (OUT/'sw.js').write_bytes(sw.replace('RELEASE_ID',version).encode())
+    print('GigaAM v4',version,len(parts),'parts',sum(sizes.values()),'bytes')
+
+
+if __name__ == '__main__':
+    build()

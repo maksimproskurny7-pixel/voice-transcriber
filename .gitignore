@@ -5,3 +5,4 @@ public/vosk-worker.js
 public/models/
 dist/
 __pycache__/
+.model-cache/

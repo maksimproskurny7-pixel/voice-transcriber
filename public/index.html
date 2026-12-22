@@ -1,122 +1,62 @@
-<!DOCTYPE html>
-<html lang="ru-RU">
+<!doctype html>
+<html lang="ru">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#0e0e12">
-  <meta name="description" content="Говорите в микрофон, и текст сразу появится на экране. Расшифровку можно скопировать или скачать.">
-  <link rel="icon" href="icon-192.svg">
-  <link rel="manifest" href="manifest.json">
-  <title>Речь в текст</title>
-  <link rel="stylesheet" href="styles.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval' 'sha256-SCRIPT_DIGEST'; worker-src 'self' blob:; style-src 'self' 'sha256-STYLE_DIGEST'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#6042dc">
+<title>Речь в текст · GigaAM v4</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon-192.svg" type="image/svg+xml">
+<!-- STYLES -->
 </head>
 <body>
-  <div class="app">
-
-    <!-- Header -->
-    <header class="header">
-      <h1 class="header__title">Речь в текст</h1>
-      <button class="icon-btn" id="themeToggle" aria-label="Сменить тему" tabindex="0">
-        <svg id="themeIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="5"/>
-          <line x1="12" y1="1" x2="12" y2="3"/>
-          <line x1="12" y1="21" x2="12" y2="23"/>
-          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
-          <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
-          <line x1="1" y1="12" x2="3" y2="12"/>
-          <line x1="21" y1="12" x2="23" y2="12"/>
-          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
-          <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
-        </svg>
-      </button>
-    </header>
-
-    <!-- Waveform Visualizer -->
-    <section class="visualizer" id="visualizerSection">
-      <canvas id="waveformCanvas" class="visualizer__canvas"></canvas>
-    </section>
-
-    <!-- Main Control -->
-    <section class="control">
-      <noscript>Чтобы включить микрофон и распознавать речь, разрешите JavaScript в браузере.</noscript>
-      <button id="recordBtn" class="control__btn" tabindex="0">
-        <span class="control__indicator" id="indicator"></span>
-        <span class="control__label" id="btnLabel">Начать запись</span>
-      </button>
-      <div class="control__status" id="statusText" role="status"></div>
-      <progress id="loadProgress" aria-label="Загрузка русской модели" max="100" hidden></progress>
-      <button class="action-btn" id="resumeAudio" hidden>Включить звук микрофона</button>
-    </section>
-
-    <!-- Transcript Output -->
-    <section class="transcript" id="transcriptSection">
-      <div class="transcript__header">
-        <h2 class="transcript__heading" id="transcriptTitle">Расшифровка</h2>
-        <div class="transcript__actions">
-          <button class="action-btn" id="copyBtn" aria-controls="transcriptBody" tabindex="0">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-              <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/>
-            </svg>
-            <span>Копировать</span>
-          </button>
-          <button class="action-btn" id="downloadBtn" aria-controls="transcriptBody" tabindex="0">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
-              <polyline points="7 10 12 15 17 10"/>
-              <line x1="12" y1="15" x2="12" y2="3"/>
-            </svg>
-            <span>Скачать</span>
-          </button>
-          <button class="action-btn action-btn--danger" id="clearBtn" aria-controls="transcriptBody" tabindex="0">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="3 6 5 6 21 6"/>
-              <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/>
-              <path d="M10 11v6M14 11v6"/>
-            </svg>
-            <span>Очистить</span>
-          </button>
-        </div>
-      </div>
-      <div class="transcript__body" id="transcriptBody" role="log" aria-labelledby="transcriptTitle" dir="auto" aria-live="polite">
-        <p class="transcript__placeholder" id="placeholder">
-          Нажмите «Начать запись» и говорите по-русски.
-        </p>
-      </div>
-    </section>
-
-    <!-- Debug panel -->
-    <div class="diag-wrap">
-      <button class="action-btn" id="diagToggle" aria-controls="diagPanel" aria-expanded="false">Диагностика</button>
-      <div class="diag-panel" id="diagPanel" hidden>
-        <div class="diag-log" id="diagLog"></div>
-      </div>
-    </div>
-
-    <!-- Keyboard Shortcuts Info -->
-    <!-- Browser compatibility badge -->
-    <div class="browser-badge" id="browserBadge" style="display:none"></div>
-
-    <footer class="footer">
-      <span class="footer__hint">Пробел — начать или остановить запись</span>
-      <span class="footer__sep">|</span>
-      <span class="footer__hint"><bdi id="saveShortcut" dir="ltr">Ctrl+S</bdi> — <span>скачать текст</span></span>
-    </footer>
-
-    <!-- Error Overlay -->
-    <div class="overlay" id="errorOverlay" role="alert" aria-hidden="true">
-      <div class="overlay__box">
-        <p class="overlay__text" id="errorText"></p>
-        <button class="overlay__close" id="errorClose" tabindex="0">Закрыть</button>
-      </div>
-    </div>
-
-    <!-- Toast notification -->
-    <div class="toast" id="toast" aria-live="assertive"></div>
-
+<svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<symbol id="i-logo" viewBox="0 0 32 32"><path d="M4 13v6m6-11v16m6-21v26m6-19v12m6-9v6" stroke-width="3.5"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="14" rx="4"/><path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M3 15v3a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-3"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M12 16V3m-5 8 5 5 5-5M3 15v3a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-3"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M4 16q-1-1-1-3V6a3 3 0 0 1 3-3h7q2 0 3 1"/></symbol>
+<symbol id="i-del" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 13q0 2 2 2h8q2 0 2-2l1-13M10 10v7m4-7v7"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m3 7 2 2 4-5m3 3h9M3 16l2 2 4-5m3 3h9"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+</svg>
+<header><div class="brand"><b><svg><use href="#i-logo"/></svg></b>Речь в текст</div><div class="private" title="Звук обрабатывается на этом устройстве"><svg><use href="#i-lock"/></svg>Локально</div></header>
+<main>
+<section class="studio" aria-label="Распознавание речи">
+  <div class="track"><div class="state"><span class="dot"></span><span id="status" role="status">Подготовка модели…</span></div><div class="lang">Русский</div></div>
+  <canvas id="wave" height="80" aria-hidden="true"></canvas>
+  <div id="loading">
+    <progress id="progress" max="1" value="0" aria-label="Подготовка модели"></progress>
+    <div id="loadHint">При первом запуске браузер загрузит модель и движок для распознавания речи.</div>
   </div>
-
-  <script type="module" src="app.js"></script>
-</body>
-</html>
-
+  <div class="row"><button id="record" class="primary" disabled><svg><use id="recIcon" href="#i-mic"/></svg><span id="recName">Начать запись</span></button>
+    <button id="open" disabled><svg><use href="#i-file"/></svg>Открыть аудио</button>
+    <input id="audio" type="file" accept="audio/*,.wav,.mp3,.ogg,.m4a,.flac,.webm" hidden>
+    <span class="model">GigaAM v4 · CTC</span>
+  </div>
+</section>
+<div class="notice" id="notice" role="status" hidden><span id="message"></span><button id="retry" hidden>Повторить</button></div>
+<noscript>Для запуска модели включите JavaScript в браузере.</noscript>
+<section class="paper">
+<div class="heading"><h1>Расшифровка</h1><div class="row">
+<button id="copy" disabled><svg><use href="#i-copy"/></svg>Копировать</button>
+<button id="download" title="Скачать текст" disabled><svg><use href="#i-save"/></svg>TXT</button>
+</div></div>
+<textarea id="text" spellcheck="false" aria-label="Текст расшифровки" placeholder="Начните говорить или откройте аудиофайл. Текст появится здесь."></textarea>
+<div class="foot"><span id="count">0 слов</span><span id="storage"></span><button id="undo" hidden>Вернуть текст</button><button id="clear" disabled><svg><use href="#i-del"/></svg>Очистить</button></div>
+</section>
+<details id="compare">
+<summary><svg><use href="#i-check"/></svg>Сравнить с оригиналом<svg class="arrow"><use href="#i-down"/></svg></summary>
+<div class="inside">
+<p>Оставьте в расшифровке одну запись и вставьте ниже текст, который читали. Регистр, пунктуация и разница между «е» и «ё» не учитываются. Числа и их запись словами могут отличаться.</p>
+<textarea id="reference" aria-label="Исходный текст" placeholder="Вставьте исходный текст…"></textarea>
+<output id="score" aria-live="polite"></output>
+</div>
+</details>
+<footer>Звук обрабатывается в этом браузере и никуда не отправляется. <span id="offline"></span></footer>
+</main>
+<!-- APPLICATION -->
+</body></html>

@@ -1,11 +1,9 @@
 {
   "name": "voice-transcriber",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
-    "build": "python3 scripts/build_models.py"
-  },
-  "dependencies": {
-    "vosk-browser": "0.0.8"
+    "build": "python3 scripts/build_models.py",
+    "start": "python3 -m http.server 4173 --bind 127.0.0.1 --directory dist"
   }
 }
