@@ -21,7 +21,7 @@ self.addEventListener('fetch',event=>{
   const req=event.request;
   const u=new URL(req.url);
   if(req.method!=='GET'||u.origin!==self.location.origin)return;
-  const path=['/','/gigaam.html'].includes(u.pathname)?'/index.html':u.pathname;
+  const path=['/','/gigaam.html','/themes.html'].includes(u.pathname)?'/index.html':u.pathname;
   if(!PATHS.includes(path))return;
   event.respondWith((async()=>{
     try{

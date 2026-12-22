@@ -1,5 +1,19 @@
 'use strict';
 (()=>{
+ // Apply the stored palette in the head so a dark page never flashes white.
+ const root=document.documentElement;
+ const themeKey='vt-theme';
+ const systemDark=matchMedia('(prefers-color-scheme: dark)');
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+ const valid=value=>['light','dark','mint','sunset','system'].includes(value)?value:'light';
+ let choice='light';
+ try{choice=valid(localStorage.getItem(themeKey))}catch{}
+ function applyPalette(){
+   root.dataset.theme=choice==='system'?(systemDark.matches?'dark':'light'):choice;
+ }
+ applyPalette();
+
+ document.addEventListener('DOMContentLoaded',()=>{
  const $=id=>document.getElementById(id);
  const field=$('text'), mic=$('record'), picker=$('audio'), storeKey='vt-transcript-v1';
  const tokens=t=>t.toLowerCase().replace(/ё/g,'е').match(/[а-яa-z0-9]+/g)||[];
@@ -11,28 +25,111 @@
  const levels=new Float32Array(180);
 
  const canvas=$('wave'), brush=canvas.getContext('2d');
+ const toggle=$('themeToggle'), menu=$('themeMenu');
+ const options=Array.from(menu.querySelectorAll('button'));
+ const paletteMeta=document.querySelector('meta[name="theme-color"]');
+ let waveColors=[],frame=0,lastPaint=0;
+ const painted=new Float32Array(levels.length);
+
+ function syncTheme(){
+   applyPalette();
+   for(const option of options){
+     const isCurrent=option.dataset.choice===choice;
+     option.setAttribute('aria-pressed',String(isCurrent));
+     if(isCurrent)toggle.title='Фон · '+option.textContent.trim();
+   }
+   const colors=getComputedStyle(root);
+   waveColors=['--wave-left','--wave-middle','--wave-right'].map(name=>colors.getPropertyValue(name).trim());
+   paletteMeta.content=colors.getPropertyValue('--page').trim();
+   draw();
+ }
+ function closeMenu(focus=false){
+   menu.hidden=true;
+   toggle.setAttribute('aria-expanded','false');
+   if(focus)toggle.focus({preventScroll:true});
+ }
+ function openMenu(){
+   toggle.setAttribute('aria-expanded','true');
+   menu.hidden=false;
+   menu.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+ }
+ toggle.onclick=()=>menu.hidden?openMenu():closeMenu(true);
+ toggle.addEventListener('keydown',e=>{
+   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();openMenu()}
+ });
+ for(const option of options)option.onclick=()=>{
+   choice=option.dataset.choice;
+   syncTheme();
+   closeMenu(true);
+   try{localStorage.setItem(themeKey,choice)}
+   catch{report('Браузер разрешает сменить фон только до закрытия страницы.')}
+ };
+ menu.addEventListener('keydown',e=>{
+   const index=options.indexOf(e.target), n=options.length;
+   const dest={ArrowDown:(index+1)%n,ArrowUp:(index+n-1)%n,Home:0,End:n-1}[e.key];
+   if(Number.isInteger(dest)){e.preventDefault();options[dest].focus()}
+ });
+ document.addEventListener('keydown',e=>{
+   if(e.key==='Escape'&&!menu.hidden){e.preventDefault();closeMenu(true)}
+ });
+ function dismiss(e){
+   if(!menu.hidden&&!toggle.parentElement.contains(e.target))closeMenu();
+ }
+ document.addEventListener('pointerdown',dismiss);
+ document.addEventListener('focusin',dismiss);
+ window.addEventListener('storage',e=>{
+   if(e.key===themeKey){choice=valid(e.newValue);syncTheme()}
+ });
+ function observeMedia(query,onChange){
+   if(query.addEventListener)query.addEventListener('change',onChange);
+   else query.addListener(onChange);
+ }
+ observeMedia(systemDark,()=>{if(choice==='system')syncTheme()});
+ observeMedia(reduced,()=>draw());
+ syncTheme();
+
+ // Coalesce audio callbacks into a single frame and stop drawing when the bars settle.
  function draw(){
+   if(!frame&&!document.hidden)frame=requestAnimationFrame(paintWave);
+ }
+ function paintWave(now){
+   frame=0;
    const w=canvas.clientWidth,h=canvas.clientHeight,r=Math.min(devicePixelRatio||1,2);
+   if(w<12||!h||document.hidden)return;
    if(canvas.width!==Math.round(w*r)||canvas.height!==Math.round(h*r)){
      canvas.width=Math.round(w*r);canvas.height=Math.round(h*r);
    }
+   const dt=Math.max(1,Math.min(34,now-lastPaint));
+   lastPaint=now;
+   const rate=mode==='recording'?42:92;
+   const fade=reduced.matches?1:1-Math.exp(-dt/rate);
+   const count=Math.min(painted.length,Math.floor(w/6));
    brush.setTransform(r,0,0,r,0,0);brush.clearRect(0,0,w,h);
-   const count=Math.floor(w/6);
-   if(count<2)return;
    const grad=brush.createLinearGradient(0,0,w,0);
-   grad.addColorStop(0,'#a394f3');grad.addColorStop(.52,'#b8ffe6');grad.addColorStop(1,'#c7a6ff');
+   grad.addColorStop(0,waveColors[0]);grad.addColorStop(.52,waveColors[1]);grad.addColorStop(1,waveColors[2]);
    brush.strokeStyle=grad;brush.lineWidth=3;brush.lineCap='round';
    brush.beginPath();
+   let changing=false;
    for(let i=0;i<count;i++){
      const x=(i+.5)*w/count, u=i/count;
-     const a=mode==='recording'?levels[Math.max(0,levels.length-count+i)]:
+     const target=mode==='recording'?levels[levels.length-count+i]:
        (.14+.2*Math.abs(Math.cos(i*8.34))+.61*Math.pow(Math.sin(4*Math.PI*u),4))*(.33+.67*Math.abs(Math.sin(i*17.134+.6)))*Math.pow(Math.sin(u*Math.PI),.68);
-     const len=.9+(h/2-4)*a;
+     const delta=target-painted[i];
+     if(fade<1 && Math.abs(delta)>.003){
+       painted[i]+=delta*fade;
+       changing=true;
+     }else painted[i]=target;
+     const len=.9+(h/2-4)*painted[i];
      brush.moveTo(x,h/2-len);brush.lineTo(x,h/2+len);
    }
    brush.stroke();
+   if(changing)draw();
  }
  window.addEventListener('resize',draw);
+ document.addEventListener('visibilitychange',()=>{
+   if(!document.hidden)draw();
+   else if(frame){cancelAnimationFrame(frame);frame=0}
+ });
  function report(msg,isError=false,retry=false){
    clearTimeout(noticeTimer);
    $('notice').classList.toggle('error',isError);
@@ -297,4 +394,5 @@
    navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).catch(()=>{});
  }
  startEngine();
+ });
 })();

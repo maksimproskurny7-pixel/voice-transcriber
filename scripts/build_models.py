@@ -112,7 +112,8 @@ def build():
     html = html.replace('<!-- APPLICATION -->','<script>'+script+'</script>')
     (OUT/'index.html').write_bytes(html.encode())
     # This path bypasses the previous offline shell on a first visit after upgrading.
-    (OUT/'gigaam.html').write_bytes(html.encode())
+    for name in ('gigaam.html', 'themes.html'):
+        (OUT / name).write_bytes(html.encode())
 
     sw = read('sw.js').replace('ENGINE_PATH','/'+worker_path)
     version = hashlib.sha256((sw + html + read('manifest.json') + read('icon-192.svg') +
